@@ -127,7 +127,7 @@ formatGroup.addEventListener("click", (e) => {
   refreshAudioToggle();
   setNote(
     state.format === "gif"
-      ? "GIF export samples reduced-resolution frames and is capped at 30s of selected content."
+      ? "GIF export is capped at 30s of selected content. Original quality favors best colors/detail and can take a while to encode; use Compressed for a faster, smaller file."
       : ""
   );
 });
@@ -449,9 +449,9 @@ async function exportGif(quality, segments) {
     });
   });
 
-  const maxWidth = quality === "compressed" ? 320 : 480;
-  const fps = quality === "compressed" ? 8 : 10;
-  const gifQuality = quality === "compressed" ? 20 : 10;
+  const maxWidth = quality === "compressed" ? 360 : 720;
+  const fps = quality === "compressed" ? 10 : 15;
+  const gifQuality = quality === "compressed" ? 10 : 1; // gif.js: 1 = best color quantization, slowest
   const maxTotalFrames = 30 * fps;
 
   const scale = Math.min(1, maxWidth / sink.videoWidth);
@@ -461,7 +461,7 @@ async function exportGif(quality, segments) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
   const gif = new window.GIF({
     workers: 2,
