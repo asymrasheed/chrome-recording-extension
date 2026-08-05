@@ -1,6 +1,8 @@
-// Runs inside the offscreen document. This is the only context in an MV3
-// extension where MediaRecorder / getUserMedia with chromeMediaSource work,
-// since it provides the DOM/media APIs a service worker lacks.
+// Runs inside recorder.html (a real, minimized browser tab created just for
+// recording). This is where MediaRecorder / getUserMedia with
+// chromeMediaSource actually run, since a service worker has no DOM/media
+// APIs to do this itself. (Filename kept from an earlier offscreen-document
+// version of this same logic — the code itself is host-agnostic.)
 
 import { saveRecording } from "./idb.js";
 
@@ -25,17 +27,11 @@ chrome.runtime.onMessage.addListener((message) => {
   }
 });
 
-async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack }) {
+async function startRecording({ streamId, includeMic }) {
   if (mediaRecorder) return; // already recording, ignore duplicate start
 
-  const chromeMediaSource = mode === "tab" ? "tab" : "desktop";
-  const videoConstraint = { mandatory: { chromeMediaSource, chromeMediaSourceId: streamId } };
-  const audioConstraint = { mandatory: { chromeMediaSource, chromeMediaSourceId: streamId } };
-
-  // For desktop capture, Chrome's picker tells us up front (canRequestAudioTrack)
-  // whether the chosen screen/window/tab can provide audio at all — e.g. most
-  // "Window" and many "Entire Screen" picks cannot.
-  const shouldTryAudio = mode === "tab" || canRequestAudioTrack !== false;
+  const videoConstraint = { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: streamId } };
+  const audioConstraint = { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: streamId } };
 
   // Requesting video AND audio together in one getUserMedia call with
   // chromeMediaSource constraints is a known trigger for a spurious
@@ -46,19 +42,17 @@ async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack
   try {
     videoOnlyStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
   } catch (e) {
-    throw new Error(`[video:${mode}] ${e.name || "Error"}: ${e.message || e}`);
+    throw new Error(`[video] ${e.name || "Error"}: ${e.message || e}`);
   }
   const videoTrack = videoOnlyStream.getVideoTracks()[0];
 
   let sourceAudioTrack = null;
-  if (shouldTryAudio) {
-    try {
-      const audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
-      sourceAudioTrack = audioOnlyStream.getAudioTracks()[0] || null;
-    } catch (e) {
-      console.warn(`[audio:${mode}] ${e.name || "Error"}: ${e.message || e}`);
-      sourceAudioTrack = null; // source has no audio track — continue without it
-    }
+  try {
+    const audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+    sourceAudioTrack = audioOnlyStream.getAudioTracks()[0] || null;
+  } catch (e) {
+    console.warn(`[audio] ${e.name || "Error"}: ${e.message || e}`);
+    sourceAudioTrack = null; // tab has no audio track — continue without it
   }
 
   sourceStream = new MediaStream([videoTrack, sourceAudioTrack].filter(Boolean));
@@ -79,11 +73,9 @@ async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack
     if (sourceAudioTrack) {
       const src = audioContext.createMediaStreamSource(new MediaStream([sourceAudioTrack]));
       src.connect(destination);
-      if (mode === "tab") {
-        // Route the captured tab audio back to speakers, otherwise the tab
-        // goes silent for the user while it's being captured.
-        src.connect(audioContext.destination);
-      }
+      // Route the captured tab audio back to speakers, otherwise the tab
+      // goes silent for the user while it's being captured.
+      src.connect(audioContext.destination);
     }
     if (micStream) {
       audioContext.createMediaStreamSource(micStream).connect(destination);
@@ -113,7 +105,7 @@ async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack
     recordedChunks = [];
     const id = crypto.randomUUID();
     try {
-      await saveRecording(id, blob, { hasAudio, mode });
+      await saveRecording(id, blob, { hasAudio, mode: "tab" });
       chrome.runtime.sendMessage({ type: "recording-stopped", data: { id } });
     } catch (err) {
       chrome.runtime.sendMessage({

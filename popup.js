@@ -1,15 +1,29 @@
-const idleView = document.getElementById("idle-view");
-const recordingView = document.getElementById("recording-view");
+const views = {
+  menu: document.getElementById("menu-view"),
+  recordingMenu: document.getElementById("recording-menu-view"),
+  screenshotMenu: document.getElementById("screenshot-menu-view"),
+  recordingActive: document.getElementById("recording-active-view"),
+};
+
+const openRecordingBtn = document.getElementById("open-recording-btn");
+const openScreenshotBtn = document.getElementById("open-screenshot-btn");
+const backBtns = document.querySelectorAll("[data-back]");
+
 const micCheckbox = document.getElementById("mic-checkbox");
 const recordTabBtn = document.getElementById("record-tab-btn");
-const recordScreenBtn = document.getElementById("record-screen-btn");
+const screenshotTabBtn = document.getElementById("screenshot-tab-btn");
+const screenshotAreaBtn = document.getElementById("screenshot-area-btn");
+const screenshotFullPageBtn = document.getElementById("screenshot-fullpage-btn");
 const stopBtn = document.getElementById("stop-btn");
 const errorMsg = document.getElementById("error-msg");
 const modeLabel = document.getElementById("mode-label");
 const timerEl = document.getElementById("timer");
 const footerHint = document.getElementById("footer-hint");
+const clearDataBtn = document.getElementById("clear-data-btn");
 
 let tickInterval = null;
+let currentMenu = "menu"; // which non-recording view to show: 'menu' | 'recordingMenu' | 'screenshotMenu'
+let isRecording = false;
 
 function showError(message) {
   errorMsg.textContent = message;
@@ -21,9 +35,11 @@ function clearError() {
   errorMsg.textContent = "";
 }
 
-function setButtonsDisabled(disabled) {
+function setActionButtonsDisabled(disabled) {
   recordTabBtn.disabled = disabled;
-  recordScreenBtn.disabled = disabled;
+  screenshotTabBtn.disabled = disabled;
+  screenshotAreaBtn.disabled = disabled;
+  screenshotFullPageBtn.disabled = disabled;
 }
 
 function formatTime(ms) {
@@ -35,10 +51,32 @@ function formatTime(ms) {
   return `${m}:${s}`;
 }
 
+function renderView() {
+  Object.values(views).forEach((v) => v.classList.add("hidden"));
+  if (isRecording) {
+    views.recordingActive.classList.remove("hidden");
+  } else {
+    views[currentMenu].classList.remove("hidden");
+  }
+}
+
+function goTo(menuName) {
+  currentMenu = menuName;
+  clearError();
+  renderView();
+  footerHint.textContent =
+    menuName === "menu" ? "Choose a tool to get started." : "Choose an action below.";
+}
+
+openRecordingBtn.addEventListener("click", () => goTo("recordingMenu"));
+openScreenshotBtn.addEventListener("click", () => goTo("screenshotMenu"));
+backBtns.forEach((btn) => btn.addEventListener("click", () => goTo("menu")));
+
 function renderRecording(status) {
-  idleView.classList.add("hidden");
-  recordingView.classList.remove("hidden");
-  modeLabel.textContent = status.mode === "tab" ? "this tab" : "screen/window";
+  isRecording = true;
+  stopBtn.disabled = false;
+  renderView();
+  modeLabel.textContent = "this tab";
   footerHint.textContent = "Click Stop when you're done — the recording opens in a new tab.";
 
   if (tickInterval) clearInterval(tickInterval);
@@ -54,10 +92,9 @@ function renderIdle() {
     clearInterval(tickInterval);
     tickInterval = null;
   }
-  recordingView.classList.add("hidden");
-  idleView.classList.remove("hidden");
-  footerHint.textContent = "Choose a mode to start recording.";
-  setButtonsDisabled(false);
+  isRecording = false;
+  setActionButtonsDisabled(false);
+  goTo("menu");
 }
 
 function render(status) {
@@ -79,38 +116,74 @@ async function refreshStatus() {
 
 recordTabBtn.addEventListener("click", async () => {
   clearError();
-  setButtonsDisabled(true);
+  setActionButtonsDisabled(true);
   const res = await chrome.runtime.sendMessage({
     type: "start-tab-recording",
     includeMic: micCheckbox.checked,
   });
   if (!res.ok) {
     showError(res.error || "Could not start recording.");
-    setButtonsDisabled(false);
+    setActionButtonsDisabled(false);
     return;
   }
   refreshStatus();
 });
 
-recordScreenBtn.addEventListener("click", async () => {
+screenshotTabBtn.addEventListener("click", async () => {
   clearError();
-  setButtonsDisabled(true);
-  const res = await chrome.runtime.sendMessage({
-    type: "start-screen-recording",
-    includeMic: micCheckbox.checked,
-  });
+  setActionButtonsDisabled(true);
+  footerHint.textContent = "Capturing screenshot…";
+  const res = await chrome.runtime.sendMessage({ type: "capture-tab-screenshot" });
+  setActionButtonsDisabled(false);
+  footerHint.textContent = "Choose an action below.";
   if (!res.ok) {
-    showError(res.error || "Could not start recording.");
-    setButtonsDisabled(false);
-    return;
+    showError(res.error || "Could not capture screenshot.");
   }
-  refreshStatus();
+});
+
+screenshotAreaBtn.addEventListener("click", async () => {
+  clearError();
+  setActionButtonsDisabled(true);
+  footerHint.textContent = "Drag to select an area on the page…";
+  const res = await chrome.runtime.sendMessage({ type: "capture-area-screenshot" });
+  setActionButtonsDisabled(false);
+  footerHint.textContent = "Choose an action below.";
+  if (!res.ok) {
+    showError(res.error || "Could not capture the selected area.");
+  }
+});
+
+screenshotFullPageBtn.addEventListener("click", async () => {
+  clearError();
+  setActionButtonsDisabled(true);
+  footerHint.textContent = "Capturing full page — scrolling through content…";
+  const res = await chrome.runtime.sendMessage({ type: "capture-fullpage-screenshot" });
+  setActionButtonsDisabled(false);
+  footerHint.textContent = "Choose an action below.";
+  if (!res.ok) {
+    showError(res.error || "Could not capture full-page screenshot.");
+  }
 });
 
 stopBtn.addEventListener("click", async () => {
   stopBtn.disabled = true;
   footerHint.textContent = "Stopping and saving recording…";
   await chrome.runtime.sendMessage({ type: "stop-recording" });
+});
+
+clearDataBtn.addEventListener("click", async () => {
+  if (!confirm("Delete all saved recordings/screenshots and reset the extension?")) return;
+  clearDataBtn.disabled = true;
+  const res = await chrome.runtime.sendMessage({ type: "clear-all-data" });
+  clearDataBtn.disabled = false;
+  if (!res.ok) {
+    showError(res.error || "Could not clear data.");
+  } else {
+    footerHint.textContent = "All recordings and data cleared.";
+    setTimeout(() => {
+      footerHint.textContent = currentMenu === "menu" ? "Choose a tool to get started." : "Choose an action below.";
+    }, 2500);
+  }
 });
 
 chrome.runtime.onMessage.addListener((message) => {

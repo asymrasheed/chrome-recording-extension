@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "Screen & Tab Recorder",
-  "version": "1.2.0",
-  "description": "Record the current tab or your entire screen/window, with optional microphone audio, and preview the result in a new tab.",
+  "name": "All-in-One Tools",
+  "version": "1.4.0",
+  "description": "Record the current tab, or capture a screenshot (visible area, a selection, or the full page), with optional microphone audio, and preview the result in a new tab.",
   "permissions": [
     "tabCapture",
-    "desktopCapture",
     "activeTab",
+    "scripting",
     "storage"
   ],
   "background": {
@@ -20,7 +20,7 @@
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     },
-    "default_title": "Screen & Tab Recorder"
+    "default_title": "All-in-One Tools"
   },
   "icons": {
     "16": "icons/icon16.png",

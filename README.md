@@ -1,9 +1,11 @@
-# Screen & Tab Recorder
+# All-in-One Tools
 
-A Manifest V3 Chrome extension that records either the current tab or your
-entire screen/window (with optional microphone audio), then opens the result
-in a preview tab where you can trim/merge parts, choose a format and
-quality, and download it.
+A Manifest V3 Chrome extension that records the active tab (with optional
+microphone audio) or captures a screenshot of it — either just the visible
+area or the full scrollable page — and opens the result in a new tab where
+you can review, trim/merge (video), and download it.
+
+Screen/window recording was intentionally removed — see [Notes](#notes).
 
 ## Load it in Chrome
 
@@ -19,15 +21,23 @@ quality, and download it.
 - **Record This Tab** — captures the active tab's video + audio via
   `chrome.tabCapture`. Tab audio is routed back to your speakers while
   recording so the page doesn't go silent.
-- **Record Screen / Window** — opens Chrome's native picker
-  (`chrome.desktopCapture`) to choose a screen, window, or another tab.
-  Check "Share audio" in that picker to include system audio.
 - **Include microphone audio** — mixes your mic into the recording using the
   Web Audio API.
 - Click **Stop Recording** (or use Chrome's native "Stop sharing" bar) to end
   the capture. A new tab opens with the video and the export panel below.
 
-### Exporting (preview tab)
+### Screenshots
+
+- **Screenshot Visible Area** — captures exactly what's on screen via
+  `chrome.tabs.captureVisibleTab()`, opens instantly in a preview tab.
+- **Screenshot Full Page** — scrolls through the entire page in viewport-sized
+  steps, capturing and stitching each step into one tall PNG. Capped
+  implicitly by how long the page is; fixed/sticky headers or footers will
+  repeat in each captured slice, a known limitation of scroll-and-stitch
+  screenshots.
+- Both open in a preview tab with **Download PNG** and **Discard** buttons.
+
+### Exporting a recording (preview tab)
 
 - **Format** — WebM, MP4, or GIF. MP4 uses Chrome's native MediaRecorder MP4
   support; if a browser doesn't support it, the MP4 button is disabled.
@@ -41,28 +51,38 @@ quality, and download it.
   clips as you like; overlapping/adjacent ones are merged automatically and
   all selected clips are stitched into a single continuous export in
   chronological order. Leave the list empty to export the full recording.
-- **Download** re-encodes only when needed — an unmodified full-length Webm
+- **Download** re-encodes only when needed — an unmodified full-length WebM
   with the original audio setting downloads instantly; anything else (MP4,
   compressed, audio stripped, or clips selected) is produced by re-playing
   the source through `MediaRecorder`/a GIF encoder, with a progress bar.
 - **Discard** deletes the recording and closes the tab.
 
+### Clearing data
+
+- **Clear all recordings & data** (popup footer) wipes everything the
+  extension has stored: `chrome.storage.local` state and the IndexedDB
+  database holding recordings/screenshots. Blocked while a recording is in
+  progress. This is the only persistent storage the extension uses — nothing
+  else is written to disk until you explicitly click Download.
+
 ## How it works
 
-- `background.js` (service worker) drives `tabCapture`/`desktopCapture`,
-  tracks recording state in `chrome.storage.local`, and manages the toolbar
-  badge.
+- `background.js` (service worker) drives `tabCapture` and the screenshot
+  APIs, tracks recording state in `chrome.storage.local`, and manages the
+  toolbar badge.
 - `offscreen.js` does the actual `getUserMedia` + `MediaRecorder` work — a
   service worker can't run it directly, since it has no DOM/media APIs.
   It runs inside `recorder.html`, loaded in a real, minimized/unfocused
   browser window created just for the recording (an MV3 offscreen document
   was tried first, since it's the documented pattern, but consuming
   `chromeMediaSource` captures from one proved unreliable in testing — a
-  real tab is the original, most battle-tested consumer for these APIs).
-- Recorded video is saved as a `Blob` in IndexedDB (`idb.js`) so it can be
-  handed off from the recorder window to the preview tab, since blob URLs
-  don't survive across separate extension pages.
-- `preview.js` reads the blob back out of IndexedDB and drives all exports:
+  real tab is the original, most battle-tested consumer for this API).
+- Recorded video/screenshots are saved as a `Blob` (or, for full-page
+  screenshots, raw per-slice PNG data) in IndexedDB (`idb.js`) so they can be
+  handed off from the recorder window / service worker to a preview tab,
+  since blob URLs don't survive across separate extension pages.
+- `preview.js` reads the video blob back out of IndexedDB and drives all
+  exports:
   - **WebM/MP4**: plays the selected clip(s) through a hidden `<video>`,
     taps it with `captureStream()` (or draws it to a downscaled `<canvas>`
     for "Compressed"), and feeds that into a fresh `MediaRecorder` targeting
@@ -71,11 +91,23 @@ quality, and download it.
   - **GIF**: seeks the hidden video frame-by-frame and encodes with the
     vendored [gif.js](https://github.com/jnordberg/gif.js) (MIT licensed,
     `libs/gif.js` + `libs/gif.worker.js`), capped at 30s of selected content.
+- `screenshot.js` shows a single captured PNG directly, or for full-page
+  captures, loads each slice and draws it onto one `<canvas>` at its
+  recorded scroll offset before exporting the result as one PNG.
 
 ## Notes
 
 - Chrome system pages (`chrome://…`) and the Chrome Web Store can't be
   captured — this is a Chrome platform restriction, not a bug.
+- **Screen/window recording was removed.** It used `chrome.desktopCapture`,
+  which routes through Windows' OS-level Desktop Duplication API — a known
+  trouble spot on hybrid-GPU (Optimus) laptops. In testing, screen capture
+  failed identically across three different implementation strategies, and
+  crucially, plain `getDisplayMedia()` on ordinary web pages (no extension
+  involved) also failed on the same machine — confirming it wasn't a bug in
+  this extension's code, but an OS/driver-level block outside its control.
+  Tab recording and both screenshot modes stay entirely inside Chrome's own
+  renderer and never touch that API, so they're unaffected.
 - The original recording is always WebM (VP9 + Opus); other formats/sizes
   are derived from it on export, not re-captured.
 - Clip cuts are frame-accurate to within a seek (~tens of ms), not sample

@@ -1,15 +1,24 @@
-// Service worker: owns recording state, drives tabCapture/desktopCapture,
-// keeps the recorder tab (where MediaRecorder actually runs) alive, updates
-// the toolbar badge, and opens the preview tab when a recording ends.
+// Service worker: owns recording state, drives tabCapture, keeps the
+// recorder tab (where MediaRecorder actually runs) alive, updates the
+// toolbar badge, and opens the preview tab when a recording ends.
 //
 // The actual capture is consumed in a real (minimized, unfocused) browser
 // tab rather than an offscreen document. Offscreen documents are the
 // documented pattern and normally work, but consuming chromeMediaSource
-// captures from one has proven unreliable in testing (AbortError: "Error
-// starting tab capture" for both tab and desktop capture) — a real tab is
-// the original, most battle-tested consumer for these APIs.
+// captures from one has proven unreliable in testing — a real tab is the
+// original, most battle-tested consumer for this API.
+//
+// Screen/window recording (chrome.desktopCapture) was removed: it routes
+// through Windows' OS-level Desktop Duplication API, which is a known
+// trouble spot on hybrid-GPU (Optimus) laptops and was failing outside of
+// this extension too (plain getDisplayMedia() on regular web pages also
+// failed) — not something fixable from extension code. Tab capture stays
+// entirely inside Chrome's own renderer and never touches that API.
+
+import { saveRecording } from "./idb.js";
 
 const RECORDER_URL = "recorder.html";
+const DB_NAME = "recorder-db";
 
 let recorderWindowId = null;
 let recorderTabId = null;
@@ -90,8 +99,7 @@ async function setStatus(partial) {
   await broadcastStatus();
 }
 
-async function startTabRecording(includeMic) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+function assertCapturableTab(tab) {
   if (!tab) throw new Error("No active tab found.");
   if (
     tab.url &&
@@ -99,8 +107,13 @@ async function startTabRecording(includeMic) {
       tab.url.startsWith("chrome-extension://") ||
       tab.url.startsWith("https://chrome.google.com/webstore"))
   ) {
-    throw new Error("This page can't be recorded. Switch to a regular website tab first.");
+    throw new Error("This page can't be captured. Switch to a regular website tab first.");
   }
+}
+
+async function startTabRecording(includeMic) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  assertCapturableTab(tab);
 
   // Stream IDs are short-lived and single-use — get the recorder tab (which
   // actually calls getUserMedia with it) ready *before* requesting one, so
@@ -121,45 +134,10 @@ async function startTabRecording(includeMic) {
   await chrome.runtime.sendMessage({
     type: "start-recording",
     target: "recorder",
-    data: { streamId, mode: "tab", includeMic },
+    data: { streamId, includeMic },
   });
 
   await setStatus({ recording: true, mode: "tab", startedAt: Date.now() });
-}
-
-async function startScreenRecording(includeMic) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-
-  // See comment in startTabRecording — get the recorder tab ready before the
-  // streamId exists so it can consume it immediately.
-  await ensureRecorderTab();
-
-  const { streamId, canRequestAudioTrack } = await new Promise((resolve, reject) => {
-    const args = ["screen", "window", "tab"];
-    const onPicked = (id, options) => {
-      const lastError = chrome.runtime.lastError;
-      if (lastError) {
-        reject(new Error(lastError.message || "Screen capture failed to start."));
-      } else if (!id) {
-        reject(new Error("Screen selection was cancelled."));
-      } else {
-        resolve({ streamId: id, canRequestAudioTrack: !!options?.canRequestAudioTrack });
-      }
-    };
-    if (tab) {
-      chrome.desktopCapture.chooseDesktopMedia(args, tab, onPicked);
-    } else {
-      chrome.desktopCapture.chooseDesktopMedia(args, onPicked);
-    }
-  });
-
-  await chrome.runtime.sendMessage({
-    type: "start-recording",
-    target: "recorder",
-    data: { streamId, mode: "desktop", includeMic, canRequestAudioTrack },
-  });
-
-  await setStatus({ recording: true, mode: "desktop", startedAt: Date.now() });
 }
 
 async function stopRecording() {
@@ -175,14 +153,321 @@ async function handleRecordingStopped(id) {
 }
 
 async function handleRecordingError(message) {
-  // The popup often isn't open anymore by the time this fires (a native
-  // screen/window picker can steal focus and auto-close the popup), so the
+  // The popup may not be open anymore by the time this fires, so the
   // broadcast below may have no listener. Persist the error too, so it's
   // shown the next time the popup opens instead of being lost silently.
   await chrome.storage.local.set({ lastError: message });
   await setStatus({ recording: false, mode: null, startedAt: null });
   await closeRecorderTab();
   chrome.runtime.sendMessage({ type: "recording-error", data: { message } }).catch(() => {});
+}
+
+function dataUrlToBlob(dataUrl) {
+  const match = dataUrl.match(/^data:(.*?);base64,(.*)$/);
+  if (!match) throw new Error("Unexpected screenshot image format.");
+  const [, mime, base64] = match;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+async function captureTabScreenshot() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  assertCapturableTab(tab);
+
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const blob = dataUrlToBlob(dataUrl);
+
+  const id = crypto.randomUUID();
+  await saveRecording(id, blob, { kind: "screenshot-single" });
+  chrome.tabs.create({ url: chrome.runtime.getURL(`screenshot.html?id=${id}`) });
+}
+
+// Injected into the page. Draws a drag-to-select overlay and resolves with
+// the chosen rectangle (in CSS pixels, plus devicePixelRatio) once the user
+// confirms, or null if they cancel. Must be fully self-contained — it runs
+// in the page's isolated world, not sharing scope with background.js.
+function regionSelectorInjected() {
+  return new Promise((resolve) => {
+    const dpr = window.devicePixelRatio || 1;
+
+    const overlay = document.createElement("div");
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:transparent;";
+
+    const box = document.createElement("div");
+    box.style.cssText =
+      "position:fixed;display:none;z-index:2147483647;border:2px solid #5a67ff;" +
+      "box-shadow:0 0 0 9999px rgba(0,0,0,0.45);pointer-events:none;";
+
+    const hint = document.createElement("div");
+    hint.textContent = "Drag to select an area — Esc to cancel";
+    hint.style.cssText =
+      "position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#16171d;" +
+      "color:#f0f0f5;padding:8px 16px;border-radius:8px;font:600 13px -apple-system,Segoe UI,Roboto,Arial,sans-serif;" +
+      "z-index:2147483647;box-shadow:0 4px 18px rgba(0,0,0,0.45);pointer-events:none;";
+
+    const controls = document.createElement("div");
+    controls.style.cssText =
+      "position:fixed;display:none;gap:8px;z-index:2147483647;font:600 12px -apple-system,Segoe UI,Roboto,Arial,sans-serif;";
+
+    const captureBtn = document.createElement("button");
+    captureBtn.type = "button";
+    captureBtn.textContent = "Capture";
+    captureBtn.style.cssText =
+      "padding:7px 14px;border:none;border-radius:7px;background:#5a67ff;color:#fff;cursor:pointer;";
+
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.textContent = "Retry";
+    retryBtn.style.cssText =
+      "padding:7px 14px;border:1px solid #454858;border-radius:7px;background:#232530;color:#e8e9ee;cursor:pointer;";
+
+    controls.append(captureBtn, retryBtn);
+    document.documentElement.append(overlay, box, hint, controls);
+
+    let startX = 0;
+    let startY = 0;
+    let rect = null;
+    let dragging = false;
+
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+    function updateBox(curX, curY) {
+      const x = Math.min(startX, curX);
+      const y = Math.min(startY, curY);
+      box.style.left = x + "px";
+      box.style.top = y + "px";
+      box.style.width = Math.abs(curX - startX) + "px";
+      box.style.height = Math.abs(curY - startY) + "px";
+    }
+
+    function cleanup() {
+      overlay.remove();
+      box.remove();
+      hint.remove();
+      controls.remove();
+      document.removeEventListener("keydown", onKeyDown, true);
+    }
+
+    function finish(value) {
+      cleanup();
+      resolve(value);
+    }
+
+    function onKeyDown(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finish(null);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown, true);
+
+    overlay.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      controls.style.display = "none";
+      box.style.display = "block";
+      updateBox(e.clientX, e.clientY);
+      e.preventDefault();
+    });
+
+    overlay.addEventListener("mousemove", (e) => {
+      if (dragging) updateBox(e.clientX, e.clientY);
+    });
+
+    window.addEventListener("mouseup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      const x = clamp(Math.min(startX, e.clientX), 0, window.innerWidth);
+      const y = clamp(Math.min(startY, e.clientY), 0, window.innerHeight);
+      const w = clamp(Math.abs(e.clientX - startX), 0, window.innerWidth - x);
+      const h = clamp(Math.abs(e.clientY - startY), 0, window.innerHeight - y);
+      if (w < 6 || h < 6) {
+        box.style.display = "none";
+        rect = null;
+        return;
+      }
+      rect = { x, y, width: w, height: h };
+      controls.style.left = clamp(x + w - 150, 4, window.innerWidth - 154) + "px";
+      controls.style.top = clamp(y + h + 10, 4, window.innerHeight - 44) + "px";
+      controls.style.display = "flex";
+    });
+
+    captureBtn.addEventListener("click", () => {
+      if (rect) finish({ ...rect, dpr });
+    });
+    retryBtn.addEventListener("click", () => {
+      box.style.display = "none";
+      controls.style.display = "none";
+      rect = null;
+    });
+  });
+}
+
+async function captureAreaScreenshot() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  assertCapturableTab(tab);
+
+  const [{ result: selection }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: regionSelectorInjected,
+  });
+
+  if (!selection) return { cancelled: true };
+
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const bitmap = await createImageBitmap(dataUrlToBlob(dataUrl));
+
+  const dpr = selection.dpr || 1;
+  const sx = Math.round(selection.x * dpr);
+  const sy = Math.round(selection.y * dpr);
+  const sw = Math.round(selection.width * dpr);
+  const sh = Math.round(selection.height * dpr);
+
+  const canvas = new OffscreenCanvas(sw, sh);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+  const croppedBlob = await canvas.convertToBlob({ type: "image/png" });
+
+  const id = crypto.randomUUID();
+  await saveRecording(id, croppedBlob, { kind: "screenshot-single" });
+  chrome.tabs.create({ url: chrome.runtime.getURL(`screenshot.html?id=${id}`) });
+  return { cancelled: false };
+}
+
+// Finds the element that actually scrolls the page's content. Most pages
+// scroll via the document itself, but plenty of modern layouts (fixed-shell
+// apps, dashboards) scroll an inner container instead — window.scrollTo()
+// silently does nothing on those, which looked like "it's not scrolling at
+// all". Tags whichever element it picks with a data attribute so later
+// injected calls can re-find the *same* element (DOM nodes can't be passed
+// between separate executeScript calls).
+function findFullPageScroller() {
+  const marker = "data-ext-fullpage-scroller";
+  const docScroller = document.scrollingElement || document.documentElement;
+  let scroller = docScroller;
+  if (docScroller.scrollHeight - docScroller.clientHeight <= 10) {
+    let best = null;
+    let bestScore = 0;
+    const candidates = document.body ? document.body.querySelectorAll("*") : [];
+    for (const el of candidates) {
+      const overflow = el.scrollHeight - el.clientHeight;
+      if (overflow > 40 && el.clientHeight > window.innerHeight * 0.4) {
+        const score = overflow * el.clientWidth;
+        if (score > bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      }
+    }
+    if (best) scroller = best;
+  }
+  scroller.setAttribute(marker, "1");
+  const r = scroller.getBoundingClientRect();
+  return {
+    scrollHeight: scroller.scrollHeight,
+    scrollWidth: scroller.scrollWidth,
+    viewportHeight: scroller.clientHeight,
+    originalScrollTop: scroller.scrollTop,
+    // Where the scroller sits within the browser viewport — captureVisibleTab
+    // always grabs the *whole* viewport, so if an inner container is doing
+    // the scrolling (not the page itself), each shot needs to be cropped
+    // down to just that container's bounds before stitching.
+    cropX: Math.max(0, r.left),
+    cropY: Math.max(0, r.top),
+    cropWidth: scroller.clientWidth,
+  };
+}
+
+function scrollFullPageScrollerTo(y) {
+  const scroller = document.querySelector("[data-ext-fullpage-scroller]") || document.scrollingElement;
+  if (!scroller) return -1;
+  if (scroller.scrollTo) scroller.scrollTo({ top: y, left: 0, behavior: "instant" });
+  else scroller.scrollTop = y;
+  return scroller.scrollTop;
+}
+
+function releaseFullPageScroller(y) {
+  const scroller = document.querySelector("[data-ext-fullpage-scroller]") || document.scrollingElement;
+  if (scroller) {
+    if (scroller.scrollTo) scroller.scrollTo({ top: y, left: 0, behavior: "instant" });
+    else scroller.scrollTop = y;
+    scroller.removeAttribute("data-ext-fullpage-scroller");
+  }
+}
+
+async function captureFullPageScreenshot() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  assertCapturableTab(tab);
+
+  const [{ result: metrics }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: findFullPageScroller,
+  });
+
+  const { scrollHeight, viewportHeight, originalScrollTop, cropX, cropY, cropWidth } = metrics;
+  const steps = Math.max(1, Math.ceil(scrollHeight / viewportHeight));
+  const shots = [];
+
+  // chrome.tabs.captureVisibleTab() is rate-limited to roughly a couple of
+  // calls per second — anything faster can silently return a stale/repeated
+  // frame instead of erroring, which also looked like "it's not scrolling".
+  const CAPTURE_INTERVAL_MS = 550;
+
+  try {
+    for (let i = 0; i < steps; i++) {
+      const targetY = Math.min(i * viewportHeight, Math.max(0, scrollHeight - viewportHeight));
+
+      const [{ result: actualY }] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: scrollFullPageScrollerTo,
+        args: [targetY],
+      });
+
+      await new Promise((r) => setTimeout(r, CAPTURE_INTERVAL_MS));
+      const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+      shots.push({ dataUrl, scrollY: actualY >= 0 ? actualY : targetY });
+    }
+  } finally {
+    await chrome.scripting
+      .executeScript({
+        target: { tabId: tab.id },
+        func: releaseFullPageScroller,
+        args: [originalScrollTop || 0],
+      })
+      .catch(() => {});
+  }
+
+  const id = crypto.randomUUID();
+  await saveRecording(id, null, {
+    kind: "screenshot-fullpage",
+    shots,
+    viewportHeight,
+    scrollHeight,
+    cropX,
+    cropY,
+    cropWidth,
+  });
+  chrome.tabs.create({ url: chrome.runtime.getURL(`screenshot.html?id=${id}`) });
+}
+
+async function clearAllData() {
+  const status = await getStatus();
+  if (status.recording) {
+    throw new Error("Stop the current recording before clearing data.");
+  }
+  await chrome.storage.local.clear();
+  updateBadge(false);
+  await new Promise((resolve, reject) => {
+    const req = indexedDB.deleteDatabase(DB_NAME);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => resolve(); // a page still has a saved recording open; it'll finish once that closes
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -196,20 +481,44 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, error: err.message });
         }
         break;
-      case "start-screen-recording":
+      case "stop-recording":
+        await stopRecording();
+        sendResponse({ ok: true });
+        break;
+      case "capture-tab-screenshot":
         try {
-          await startScreenRecording(message.includeMic);
+          await captureTabScreenshot();
           sendResponse({ ok: true });
         } catch (err) {
           sendResponse({ ok: false, error: err.message });
         }
         break;
-      case "stop-recording":
-        await stopRecording();
-        sendResponse({ ok: true });
+      case "capture-fullpage-screenshot":
+        try {
+          await captureFullPageScreenshot();
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({ ok: false, error: err.message });
+        }
+        break;
+      case "capture-area-screenshot":
+        try {
+          const result = await captureAreaScreenshot();
+          sendResponse({ ok: true, cancelled: result.cancelled });
+        } catch (err) {
+          sendResponse({ ok: false, error: err.message });
+        }
         break;
       case "get-status":
         sendResponse(await getStatus());
+        break;
+      case "clear-all-data":
+        try {
+          await clearAllData();
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({ ok: false, error: err.message });
+        }
         break;
       case "recording-stopped":
         await handleRecordingStopped(message.data?.id);
