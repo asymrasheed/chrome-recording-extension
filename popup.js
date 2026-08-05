@@ -71,6 +71,10 @@ function render(status) {
 async function refreshStatus() {
   const status = await chrome.runtime.sendMessage({ type: "get-status" });
   render(status);
+  if (status.lastError && !status.recording) {
+    showError(status.lastError);
+    chrome.storage.local.remove("lastError");
+  }
 }
 
 recordTabBtn.addEventListener("click", async () => {

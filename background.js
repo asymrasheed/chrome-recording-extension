@@ -53,15 +53,22 @@ async function broadcastStatus() {
 }
 
 async function getStatus() {
-  const { recording, mode, startedAt } = await chrome.storage.local.get([
+  const { recording, mode, startedAt, lastError } = await chrome.storage.local.get([
     "recording",
     "mode",
     "startedAt",
+    "lastError",
   ]);
-  return { recording: !!recording, mode: mode || null, startedAt: startedAt || null };
+  return {
+    recording: !!recording,
+    mode: mode || null,
+    startedAt: startedAt || null,
+    lastError: lastError || null,
+  };
 }
 
 async function setStatus(partial) {
+  if (partial.recording) partial.lastError = null;
   await chrome.storage.local.set(partial);
   updateBadge(!!partial.recording);
   await broadcastStatus();
@@ -79,6 +86,11 @@ async function startTabRecording(includeMic) {
     throw new Error("This page can't be recorded. Switch to a regular website tab first.");
   }
 
+  // Stream IDs are short-lived and single-use — get the offscreen document
+  // (which actually calls getUserMedia with it) ready *before* requesting
+  // one, so there's minimal delay between issuing it and consuming it.
+  await setupOffscreenDocument();
+
   const streamId = await new Promise((resolve, reject) => {
     chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id }, (id) => {
       if (chrome.runtime.lastError || !id) {
@@ -89,7 +101,6 @@ async function startTabRecording(includeMic) {
     });
   });
 
-  await setupOffscreenDocument();
   await chrome.runtime.sendMessage({
     type: "start-recording",
     target: "offscreen",
@@ -102,16 +113,20 @@ async function startTabRecording(includeMic) {
 async function startScreenRecording(includeMic) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-  const streamId = await new Promise((resolve, reject) => {
+  // See comment in startTabRecording — get the offscreen document ready
+  // before the streamId exists so it can consume it immediately.
+  await setupOffscreenDocument();
+
+  const { streamId, canRequestAudioTrack } = await new Promise((resolve, reject) => {
     const args = ["screen", "window", "tab"];
-    const onPicked = (id) => {
+    const onPicked = (id, options) => {
       const lastError = chrome.runtime.lastError;
       if (lastError) {
         reject(new Error(lastError.message || "Screen capture failed to start."));
       } else if (!id) {
         reject(new Error("Screen selection was cancelled."));
       } else {
-        resolve(id);
+        resolve({ streamId: id, canRequestAudioTrack: !!options?.canRequestAudioTrack });
       }
     };
     if (tab) {
@@ -121,11 +136,10 @@ async function startScreenRecording(includeMic) {
     }
   });
 
-  await setupOffscreenDocument();
   await chrome.runtime.sendMessage({
     type: "start-recording",
     target: "offscreen",
-    data: { streamId, mode: "desktop", includeMic },
+    data: { streamId, mode: "desktop", includeMic, canRequestAudioTrack },
   });
 
   await setStatus({ recording: true, mode: "desktop", startedAt: Date.now() });
@@ -144,6 +158,11 @@ async function handleRecordingStopped(id) {
 }
 
 async function handleRecordingError(message) {
+  // The popup often isn't open anymore by the time this fires (a native
+  // screen/window picker can steal focus and auto-close the popup), so the
+  // broadcast below may have no listener. Persist the error too, so it's
+  // shown the next time the popup opens instead of being lost silently.
+  await chrome.storage.local.set({ lastError: message });
   await setStatus({ recording: false, mode: null, startedAt: null });
   await closeOffscreenDocument();
   chrome.runtime.sendMessage({ type: "recording-error", data: { message } }).catch(() => {});

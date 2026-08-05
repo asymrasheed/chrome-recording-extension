@@ -25,22 +25,33 @@ chrome.runtime.onMessage.addListener((message) => {
   }
 });
 
-async function startRecording({ streamId, mode, includeMic }) {
+async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack }) {
   if (mediaRecorder) return; // already recording, ignore duplicate start
 
   const chromeMediaSource = mode === "tab" ? "tab" : "desktop";
+  const videoConstraint = { mandatory: { chromeMediaSource, chromeMediaSourceId: streamId } };
+  const audioConstraint = { mandatory: { chromeMediaSource, chromeMediaSourceId: streamId } };
 
-  try {
-    sourceStream = await navigator.mediaDevices.getUserMedia({
-      video: { mandatory: { chromeMediaSource, chromeMediaSourceId: streamId } },
-      audio: { mandatory: { chromeMediaSource, chromeMediaSourceId: streamId } },
-    });
-  } catch (e) {
-    // Source may not expose an audio track (e.g. desktop capture without
-    // "share audio" checked) — fall back to video-only.
-    sourceStream = await navigator.mediaDevices.getUserMedia({
-      video: { mandatory: { chromeMediaSource, chromeMediaSourceId: streamId } },
-    });
+  // For desktop capture, Chrome's picker tells us up front (canRequestAudioTrack)
+  // whether the chosen screen/window/tab can provide audio at all — e.g. most
+  // "Window" and many "Entire Screen" picks cannot. Skip straight to
+  // video-only in that case: a doomed combined audio+video request can burn
+  // the one-time-use streamId on some Chrome versions even though it fails,
+  // leaving the subsequent video-only retry with nothing to attach to.
+  const shouldTryAudio = mode === "tab" || canRequestAudioTrack !== false;
+
+  if (shouldTryAudio) {
+    try {
+      sourceStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraint,
+        audio: audioConstraint,
+      });
+    } catch (e) {
+      // Source may not actually expose an audio track — fall back to video-only.
+      sourceStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
+    }
+  } else {
+    sourceStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
   }
 
   if (includeMic) {

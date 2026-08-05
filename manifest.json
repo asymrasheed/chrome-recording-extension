@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Screen & Tab Recorder",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "description": "Record the current tab or your entire screen/window, with optional microphone audio, and preview the result in a new tab.",
   "permissions": [
     "tabCapture",
     "desktopCapture",
+    "activeTab",
     "offscreen",
     "storage"
   ],
