@@ -397,6 +397,36 @@ function releaseFullPageScroller(y) {
   }
 }
 
+// Sticky/fixed elements (sticky sub-headers, floating CTA buttons, etc.)
+// stay pinned at the same on-screen spot no matter how far the page is
+// scrolled — captured naively, they'd show up again in every single slice.
+// The first frame is allowed to show them normally (that's their one
+// legitimate appearance); this hides them before any later frame is
+// captured, so they don't repeat.
+function freezeStickyAndFixed() {
+  const marker = "data-ext-frozen-sticky";
+  const elements = document.body ? document.body.querySelectorAll("*") : [];
+  for (const el of elements) {
+    const cs = getComputedStyle(el);
+    if (cs.position === "fixed" || cs.position === "sticky") {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      el.setAttribute(marker, el.style.visibility || " "); // \0 marks "had no inline value"
+      el.style.setProperty("visibility", "hidden", "important");
+    }
+  }
+}
+
+function unfreezeStickyAndFixed() {
+  const marker = "data-ext-frozen-sticky";
+  document.querySelectorAll(`[${marker}]`).forEach((el) => {
+    const original = el.getAttribute(marker);
+    if (original && original !== " ") el.style.setProperty("visibility", original);
+    else el.style.removeProperty("visibility");
+    el.removeAttribute(marker);
+  });
+}
+
 async function captureFullPageScreenshot() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   assertCapturableTab(tab);
@@ -450,9 +480,21 @@ async function captureFullPageScreenshot() {
           cropRect: { x: rect.x, y: rect.y + (viewportHeight - delta), width: rect.width },
         });
       }
+
+      if (i === 0 && steps > 1) {
+        // The first frame is done being captured — hide sticky/fixed
+        // elements before scrolling any further so they don't reappear in
+        // every subsequent slice.
+        await chrome.scripting
+          .executeScript({ target: { tabId: tab.id }, func: freezeStickyAndFixed })
+          .catch(() => {});
+      }
       prevY = targetY;
     }
   } finally {
+    await chrome.scripting
+      .executeScript({ target: { tabId: tab.id }, func: unfreezeStickyAndFixed })
+      .catch(() => {});
     await chrome.scripting
       .executeScript({
         target: { tabId: tab.id },

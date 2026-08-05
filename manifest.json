@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "All-in-One Tools",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Record the current tab, or capture a screenshot (visible area, a selection, or the full page), with optional microphone audio, and preview the result in a new tab.",
   "permissions": [
     "tabCapture",

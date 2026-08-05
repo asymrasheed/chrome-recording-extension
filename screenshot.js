@@ -5,10 +5,12 @@ const imageView = document.getElementById("image-view");
 const emptyView = document.getElementById("empty-view");
 const shotImg = document.getElementById("shot");
 const downloadLink = document.getElementById("download-link");
+const copyBtn = document.getElementById("copy-btn");
 const discardBtn = document.getElementById("discard-btn");
 
 const id = new URLSearchParams(location.search).get("id");
 let objectUrl = null;
+let currentBlob = null;
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -33,6 +35,7 @@ function showEmpty() {
 }
 
 function showImage(blob, filenameSuffix) {
+  currentBlob = blob;
   objectUrl = URL.createObjectURL(blob);
   shotImg.src = objectUrl;
   downloadLink.href = objectUrl;
@@ -123,6 +126,21 @@ async function init() {
     loadingView.classList.remove("hidden");
   }
 }
+
+copyBtn.addEventListener("click", async () => {
+  if (!currentBlob) return;
+  const originalText = copyBtn.textContent;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ [currentBlob.type]: currentBlob })]);
+    copyBtn.textContent = "Copied!";
+  } catch (err) {
+    copyBtn.textContent = "Copy failed";
+  } finally {
+    setTimeout(() => {
+      copyBtn.textContent = originalText;
+    }, 1600);
+  }
+});
 
 discardBtn.addEventListener("click", async () => {
   if (id) await deleteRecording(id).catch(() => {});
