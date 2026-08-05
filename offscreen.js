@@ -34,25 +34,28 @@ async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack
 
   // For desktop capture, Chrome's picker tells us up front (canRequestAudioTrack)
   // whether the chosen screen/window/tab can provide audio at all — e.g. most
-  // "Window" and many "Entire Screen" picks cannot. Skip straight to
-  // video-only in that case: a doomed combined audio+video request can burn
-  // the one-time-use streamId on some Chrome versions even though it fails,
-  // leaving the subsequent video-only retry with nothing to attach to.
+  // "Window" and many "Entire Screen" picks cannot.
   const shouldTryAudio = mode === "tab" || canRequestAudioTrack !== false;
 
+  // Requesting video AND audio together in one getUserMedia call with
+  // chromeMediaSource constraints is a known trigger for a spurious
+  // "AbortError: Error starting tab capture" on some Chrome versions, even
+  // when the source has a perfectly good audio track. Request them as two
+  // separate calls against the same streamId and merge the tracks ourselves.
+  const videoOnlyStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
+  const videoTrack = videoOnlyStream.getVideoTracks()[0];
+
+  let sourceAudioTrack = null;
   if (shouldTryAudio) {
     try {
-      sourceStream = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraint,
-        audio: audioConstraint,
-      });
+      const audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+      sourceAudioTrack = audioOnlyStream.getAudioTracks()[0] || null;
     } catch (e) {
-      // Source may not actually expose an audio track — fall back to video-only.
-      sourceStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
+      sourceAudioTrack = null; // source has no audio track — continue without it
     }
-  } else {
-    sourceStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
   }
+
+  sourceStream = new MediaStream([videoTrack, sourceAudioTrack].filter(Boolean));
 
   if (includeMic) {
     try {
@@ -61,9 +64,6 @@ async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack
       micStream = null; // mic denied/unavailable — continue without it
     }
   }
-
-  const videoTrack = sourceStream.getVideoTracks()[0];
-  const sourceAudioTrack = sourceStream.getAudioTracks()[0];
 
   let finalStream;
   if (sourceAudioTrack || micStream) {
