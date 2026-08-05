@@ -89,12 +89,14 @@ async function startRecording({ streamId, mode, includeMic }) {
     if (e.data && e.data.size > 0) recordedChunks.push(e.data);
   };
 
+  const hasAudio = finalStream.getAudioTracks().length > 0;
+
   mediaRecorder.onstop = async () => {
     const blob = new Blob(recordedChunks, { type: "video/webm" });
     recordedChunks = [];
     const id = crypto.randomUUID();
     try {
-      await saveRecording(id, blob);
+      await saveRecording(id, blob, { hasAudio, mode });
       chrome.runtime.sendMessage({ type: "recording-stopped", data: { id } });
     } catch (err) {
       chrome.runtime.sendMessage({

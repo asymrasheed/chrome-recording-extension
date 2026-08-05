@@ -2,7 +2,8 @@
 
 A Manifest V3 Chrome extension that records either the current tab or your
 entire screen/window (with optional microphone audio), then opens the result
-in a preview tab with a download button.
+in a preview tab where you can trim/merge parts, choose a format and
+quality, and download it.
 
 ## Load it in Chrome
 
@@ -13,6 +14,8 @@ in a preview tab with a download button.
 
 ## Usage
 
+### Recording
+
 - **Record This Tab** — captures the active tab's video + audio via
   `chrome.tabCapture`. Tab audio is routed back to your speakers while
   recording so the page doesn't go silent.
@@ -22,8 +25,27 @@ in a preview tab with a download button.
 - **Include microphone audio** — mixes your mic into the recording using the
   Web Audio API.
 - Click **Stop Recording** (or use Chrome's native "Stop sharing" bar) to end
-  the capture. A new tab opens with the video, a **Download .webm** button,
-  and a **Discard** button.
+  the capture. A new tab opens with the video and the export panel below.
+
+### Exporting (preview tab)
+
+- **Format** — WebM, MP4, or GIF. MP4 uses Chrome's native MediaRecorder MP4
+  support; if a browser doesn't support it, the MP4 button is disabled.
+- **Size** — *Original quality* (native resolution, browser-default bitrate)
+  or *Compressed* (downscaled to max 1280px wide, capped bitrate/fps) for a
+  much smaller file.
+- **Include audio** — strip or keep the audio track (disabled automatically
+  for GIF, which never has audio, or if the recording has no audio track).
+- **Clips to keep** — play the video, click **Mark In** / **Mark Out** at the
+  playhead, then **Add clip** to select a part of the recording. Add as many
+  clips as you like; overlapping/adjacent ones are merged automatically and
+  all selected clips are stitched into a single continuous export in
+  chronological order. Leave the list empty to export the full recording.
+- **Download** re-encodes only when needed — an unmodified full-length Webm
+  with the original audio setting downloads instantly; anything else (MP4,
+  compressed, audio stripped, or clips selected) is produced by re-playing
+  the source through `MediaRecorder`/a GIF encoder, with a progress bar.
+- **Discard** deletes the recording and closes the tab.
 
 ## How it works
 
@@ -35,11 +57,21 @@ in a preview tab with a download button.
 - Recorded video is saved as a `Blob` in IndexedDB (`idb.js`) so it can be
   handed off from the offscreen document to the preview tab, since blob URLs
   don't survive across separate extension pages.
-- `preview.html`/`preview.js` reads the blob back out of IndexedDB, plays it,
-  and exposes it for download.
+- `preview.js` reads the blob back out of IndexedDB and drives all exports:
+  - **WebM/MP4**: plays the selected clip(s) through a hidden `<video>`,
+    taps it with `captureStream()` (or draws it to a downscaled `<canvas>`
+    for "Compressed"), and feeds that into a fresh `MediaRecorder` targeting
+    the chosen format/bitrate. Multiple clips are played back-to-back into
+    one continuous recording.
+  - **GIF**: seeks the hidden video frame-by-frame and encodes with the
+    vendored [gif.js](https://github.com/jnordberg/gif.js) (MIT licensed,
+    `libs/gif.js` + `libs/gif.worker.js`), capped at 30s of selected content.
 
 ## Notes
 
 - Chrome system pages (`chrome://…`) and the Chrome Web Store can't be
   captured — this is a Chrome platform restriction, not a bug.
-- Recordings are saved as WebM (VP9 + Opus).
+- The original recording is always WebM (VP9 + Opus); other formats/sizes
+  are derived from it on export, not re-captured.
+- Clip cuts are frame-accurate to within a seek (~tens of ms), not sample
+  accurate — fine for trimming out mistakes, not for frame-precise editing.

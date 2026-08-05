@@ -14,11 +14,64 @@
 
       <div id="player-view">
         <video id="player" controls autoplay></video>
-        <div class="actions">
-          <a id="download-link" class="btn btn-primary" download="recording.webm">
-            Download .webm
-          </a>
-          <button id="discard-btn" class="btn btn-secondary" type="button">Discard</button>
+
+        <div class="export-panel">
+          <div class="field">
+            <span class="field-label">Format</span>
+            <div class="segmented" id="format-group" role="radiogroup">
+              <button type="button" class="seg-btn active" data-format="webm">WebM</button>
+              <button type="button" class="seg-btn" data-format="mp4">MP4</button>
+              <button type="button" class="seg-btn" data-format="gif">GIF</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Size</span>
+            <div class="segmented" id="quality-group" role="radiogroup">
+              <button type="button" class="seg-btn active" data-quality="original">Original quality</button>
+              <button type="button" class="seg-btn" data-quality="compressed">Compressed (smaller file)</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Clips to keep (optional — leave empty for the full recording)</span>
+            <div class="clip-marks">
+              <button type="button" id="mark-in-btn" class="mini-btn">Mark In</button>
+              <span id="mark-in-label" class="trim-time">--:--</span>
+              <button type="button" id="mark-out-btn" class="mini-btn">Mark Out</button>
+              <span id="mark-out-label" class="trim-time">--:--</span>
+              <button type="button" id="add-clip-btn" class="mini-btn mini-btn-accent" disabled>
+                + Add clip
+              </button>
+            </div>
+            <p class="hint">Play the video above, then Mark In / Mark Out at the playhead to select a part.</p>
+            <ul id="clip-list" class="clip-list"></ul>
+            <div class="trim-meta">
+              <span id="clip-summary">Full recording will be exported</span>
+              <button type="button" id="clip-clear-btn" class="link-btn hidden">Clear all</button>
+            </div>
+          </div>
+
+          <label class="audio-toggle" id="audio-toggle-label">
+            <input type="checkbox" id="audio-checkbox" checked />
+            <span id="audio-toggle-text">Include audio</span>
+          </label>
+
+          <div class="actions">
+            <button id="download-btn" class="btn btn-primary" type="button">
+              Download
+            </button>
+            <button id="discard-btn" class="btn btn-secondary" type="button">Discard</button>
+          </div>
+
+          <div id="progress-row" class="progress-row hidden">
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+            <span id="progress-label">Preparing…</span>
+          </div>
+
+          <p id="export-note" class="note hidden"></p>
         </div>
       </div>
 
@@ -26,6 +79,7 @@
         <p>This recording could not be found. It may have already been discarded, or the tab was reloaded.</p>
       </div>
     </div>
+    <script src="libs/gif.js"></script>
     <script type="module" src="preview.js"></script>
   </body>
 </html>
