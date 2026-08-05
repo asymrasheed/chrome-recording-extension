@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Screen & Tab Recorder",
+  "version": "1.0.0",
+  "description": "Record the current tab or your entire screen/window, with optional microphone audio, and preview the result in a new tab.",
+  "permissions": [
+    "tabCapture",
+    "desktopCapture",
+    "offscreen",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "Screen & Tab Recorder"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
