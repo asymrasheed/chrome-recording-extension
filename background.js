@@ -103,14 +103,22 @@ async function startScreenRecording(includeMic) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
   const streamId = await new Promise((resolve, reject) => {
-    chrome.desktopCapture.chooseDesktopMedia(
-      ["screen", "window", "tab"],
-      tab,
-      (id) => {
-        if (!id) reject(new Error("Screen selection was cancelled."));
-        else resolve(id);
+    const args = ["screen", "window", "tab"];
+    const onPicked = (id) => {
+      const lastError = chrome.runtime.lastError;
+      if (lastError) {
+        reject(new Error(lastError.message || "Screen capture failed to start."));
+      } else if (!id) {
+        reject(new Error("Screen selection was cancelled."));
+      } else {
+        resolve(id);
       }
-    );
+    };
+    if (tab) {
+      chrome.desktopCapture.chooseDesktopMedia(args, tab, onPicked);
+    } else {
+      chrome.desktopCapture.chooseDesktopMedia(args, onPicked);
+    }
   });
 
   await setupOffscreenDocument();
