@@ -1,41 +1,57 @@
 // Service worker: owns recording state, drives tabCapture/desktopCapture,
-// keeps the offscreen document (where MediaRecorder actually runs) alive,
-// updates the toolbar badge, and opens the preview tab when a recording ends.
+// keeps the recorder tab (where MediaRecorder actually runs) alive, updates
+// the toolbar badge, and opens the preview tab when a recording ends.
+//
+// The actual capture is consumed in a real (minimized, unfocused) browser
+// tab rather than an offscreen document. Offscreen documents are the
+// documented pattern and normally work, but consuming chromeMediaSource
+// captures from one has proven unreliable in testing (AbortError: "Error
+// starting tab capture" for both tab and desktop capture) — a real tab is
+// the original, most battle-tested consumer for these APIs.
 
-const OFFSCREEN_URL = "offscreen.html";
+const RECORDER_URL = "recorder.html";
 
-let creatingOffscreenDocument = null;
+let recorderWindowId = null;
+let recorderTabId = null;
+let creatingRecorderTab = null;
 
-async function hasOffscreenDocument() {
-  const contexts = await chrome.runtime.getContexts({
-    contextTypes: ["OFFSCREEN_DOCUMENT"],
-  });
-  return contexts.length > 0;
-}
-
-async function setupOffscreenDocument() {
-  if (await hasOffscreenDocument()) return;
-  if (creatingOffscreenDocument) {
-    await creatingOffscreenDocument;
-    return;
+async function ensureRecorderTab() {
+  if (recorderTabId) {
+    try {
+      await chrome.tabs.get(recorderTabId);
+      return recorderTabId;
+    } catch (e) {
+      recorderWindowId = null;
+      recorderTabId = null;
+    }
   }
-  creatingOffscreenDocument = chrome.offscreen.createDocument({
-    url: OFFSCREEN_URL,
-    reasons: ["USER_MEDIA"],
-    justification:
-      "Capture tab/screen video+audio via getUserMedia and encode it with MediaRecorder.",
-  });
+  if (creatingRecorderTab) return creatingRecorderTab;
+
+  creatingRecorderTab = (async () => {
+    const win = await chrome.windows.create({
+      url: chrome.runtime.getURL(RECORDER_URL),
+      focused: false,
+      type: "popup",
+      state: "minimized",
+    });
+    recorderWindowId = win.id;
+    recorderTabId = win.tabs[0].id;
+    return recorderTabId;
+  })();
+
   try {
-    await creatingOffscreenDocument;
+    return await creatingRecorderTab;
   } finally {
-    creatingOffscreenDocument = null;
+    creatingRecorderTab = null;
   }
 }
 
-async function closeOffscreenDocument() {
-  if (await hasOffscreenDocument()) {
-    await chrome.offscreen.closeDocument().catch(() => {});
+async function closeRecorderTab() {
+  if (recorderWindowId != null) {
+    await chrome.windows.remove(recorderWindowId).catch(() => {});
   }
+  recorderWindowId = null;
+  recorderTabId = null;
 }
 
 function updateBadge(recording) {
@@ -86,13 +102,14 @@ async function startTabRecording(includeMic) {
     throw new Error("This page can't be recorded. Switch to a regular website tab first.");
   }
 
-  // Stream IDs are short-lived and single-use — get the offscreen document
-  // (which actually calls getUserMedia with it) ready *before* requesting
-  // one, so there's minimal delay between issuing it and consuming it.
-  await setupOffscreenDocument();
+  // Stream IDs are short-lived and single-use — get the recorder tab (which
+  // actually calls getUserMedia with it) ready *before* requesting one, so
+  // there's minimal delay between issuing it and consuming it, and we can
+  // pass its tab ID as the explicit consumer.
+  const consumerTabId = await ensureRecorderTab();
 
   const streamId = await new Promise((resolve, reject) => {
-    chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id }, (id) => {
+    chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id, consumerTabId }, (id) => {
       if (chrome.runtime.lastError || !id) {
         reject(new Error(chrome.runtime.lastError?.message || "Could not capture this tab."));
       } else {
@@ -103,7 +120,7 @@ async function startTabRecording(includeMic) {
 
   await chrome.runtime.sendMessage({
     type: "start-recording",
-    target: "offscreen",
+    target: "recorder",
     data: { streamId, mode: "tab", includeMic },
   });
 
@@ -113,9 +130,9 @@ async function startTabRecording(includeMic) {
 async function startScreenRecording(includeMic) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-  // See comment in startTabRecording — get the offscreen document ready
-  // before the streamId exists so it can consume it immediately.
-  await setupOffscreenDocument();
+  // See comment in startTabRecording — get the recorder tab ready before the
+  // streamId exists so it can consume it immediately.
+  await ensureRecorderTab();
 
   const { streamId, canRequestAudioTrack } = await new Promise((resolve, reject) => {
     const args = ["screen", "window", "tab"];
@@ -138,7 +155,7 @@ async function startScreenRecording(includeMic) {
 
   await chrome.runtime.sendMessage({
     type: "start-recording",
-    target: "offscreen",
+    target: "recorder",
     data: { streamId, mode: "desktop", includeMic, canRequestAudioTrack },
   });
 
@@ -146,12 +163,12 @@ async function startScreenRecording(includeMic) {
 }
 
 async function stopRecording() {
-  await chrome.runtime.sendMessage({ type: "stop-recording", target: "offscreen" }).catch(() => {});
+  await chrome.runtime.sendMessage({ type: "stop-recording", target: "recorder" }).catch(() => {});
 }
 
 async function handleRecordingStopped(id) {
   await setStatus({ recording: false, mode: null, startedAt: null });
-  await closeOffscreenDocument();
+  await closeRecorderTab();
   if (id) {
     chrome.tabs.create({ url: chrome.runtime.getURL(`preview.html?id=${id}`) });
   }
@@ -164,7 +181,7 @@ async function handleRecordingError(message) {
   // shown the next time the popup opens instead of being lost silently.
   await chrome.storage.local.set({ lastError: message });
   await setStatus({ recording: false, mode: null, startedAt: null });
-  await closeOffscreenDocument();
+  await closeRecorderTab();
   chrome.runtime.sendMessage({ type: "recording-error", data: { message } }).catch(() => {});
 }
 

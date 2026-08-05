@@ -11,7 +11,7 @@ let micStream = null;
 let audioContext = null;
 
 chrome.runtime.onMessage.addListener((message) => {
-  if (message.target !== "offscreen") return;
+  if (message.target !== "recorder") return;
   if (message.type === "start-recording") {
     startRecording(message.data).catch((err) => {
       cleanup();
@@ -42,7 +42,12 @@ async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack
   // "AbortError: Error starting tab capture" on some Chrome versions, even
   // when the source has a perfectly good audio track. Request them as two
   // separate calls against the same streamId and merge the tracks ourselves.
-  const videoOnlyStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
+  let videoOnlyStream;
+  try {
+    videoOnlyStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint });
+  } catch (e) {
+    throw new Error(`[video:${mode}] ${e.name || "Error"}: ${e.message || e}`);
+  }
   const videoTrack = videoOnlyStream.getVideoTracks()[0];
 
   let sourceAudioTrack = null;
@@ -51,6 +56,7 @@ async function startRecording({ streamId, mode, includeMic, canRequestAudioTrack
       const audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
       sourceAudioTrack = audioOnlyStream.getAudioTracks()[0] || null;
     } catch (e) {
+      console.warn(`[audio:${mode}] ${e.name || "Error"}: ${e.message || e}`);
       sourceAudioTrack = null; // source has no audio track — continue without it
     }
   }

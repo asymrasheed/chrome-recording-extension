@@ -52,10 +52,15 @@ quality, and download it.
 - `background.js` (service worker) drives `tabCapture`/`desktopCapture`,
   tracks recording state in `chrome.storage.local`, and manages the toolbar
   badge.
-- `offscreen.js` runs in an MV3 offscreen document — the only context with
-  the DOM/media APIs needed for `getUserMedia` + `MediaRecorder`.
+- `offscreen.js` does the actual `getUserMedia` + `MediaRecorder` work — a
+  service worker can't run it directly, since it has no DOM/media APIs.
+  It runs inside `recorder.html`, loaded in a real, minimized/unfocused
+  browser window created just for the recording (an MV3 offscreen document
+  was tried first, since it's the documented pattern, but consuming
+  `chromeMediaSource` captures from one proved unreliable in testing — a
+  real tab is the original, most battle-tested consumer for these APIs).
 - Recorded video is saved as a `Blob` in IndexedDB (`idb.js`) so it can be
-  handed off from the offscreen document to the preview tab, since blob URLs
+  handed off from the recorder window to the preview tab, since blob URLs
   don't survive across separate extension pages.
 - `preview.js` reads the blob back out of IndexedDB and drives all exports:
   - **WebM/MP4**: plays the selected clip(s) through a hidden `<video>`,
