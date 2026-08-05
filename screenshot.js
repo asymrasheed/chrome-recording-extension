@@ -42,36 +42,52 @@ function showImage(blob, filenameSuffix) {
 }
 
 async function stitchFullPage(record) {
-  const { shots, viewportHeight, scrollHeight, cropX = 0, cropY = 0, cropWidth } = record;
+  const { shots } = record;
   if (!shots || shots.length === 0) throw new Error("No captured frames to stitch.");
 
   const images = await Promise.all(shots.map((s) => loadImage(s.dataUrl)));
   // captureVisibleTab grabs the whole browser viewport at device-pixel
-  // resolution — scale maps that back to the CSS-pixel measurements taken
-  // in the page (viewportHeight/cropWidth etc.), and cropX/cropY/cropWidth
-  // trim each shot down to just the scrolling element's own bounds (a no-op
-  // crop when the page itself is what scrolls).
-  const scale = images[0].naturalHeight / viewportHeight;
-  const effectiveWidth = cropWidth || images[0].naturalWidth / scale;
+  // resolution — scale maps that back to CSS pixels. The first shot is
+  // always a "full" (uncropped) frame, so its own sliceHeight is exactly
+  // the CSS height it represents.
+  const scale = images[0].naturalHeight / shots[0].sliceHeight;
+  const canvasWidth = images[0].naturalWidth;
+  const totalHeightCss = shots.reduce((sum, s) => sum + s.sliceHeight, 0);
 
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(effectiveWidth * scale);
-  canvas.height = Math.round(scrollHeight * scale);
+  canvas.width = canvasWidth;
+  canvas.height = Math.round(totalHeightCss * scale);
   const ctx = canvas.getContext("2d");
+  // Cropped slices don't span the full canvas width (they exclude a fixed
+  // sidebar/header that isn't re-captured for them) — fill white first so
+  // that gap reads as page background instead of transparent-showing-through.
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  let destY = 0;
   images.forEach((img, i) => {
-    const destY = Math.round(shots[i].scrollY * scale);
-    ctx.drawImage(
-      img,
-      Math.round(cropX * scale),
-      Math.round(cropY * scale),
-      canvas.width,
-      Math.round(viewportHeight * scale),
-      0,
-      destY,
-      canvas.width,
-      Math.round(viewportHeight * scale)
-    );
+    const shot = shots[i];
+    const sliceHeightPx = Math.round(shot.sliceHeight * scale);
+
+    if (!shot.cropRect) {
+      // Full frame (whole page scroll, or the first frame of an
+      // inner-container page) — draw it untouched.
+      ctx.drawImage(img, 0, destY, canvasWidth, sliceHeightPx);
+    } else {
+      // A later slice of an inner-container page — draw only the part that
+      // shows the scrolling container itself, at its real horizontal
+      // position (it doesn't start at the left edge — that's the sidebar),
+      // clamped to the source image's actual bounds so an out-of-range rect
+      // can't leave part of the destination unfilled (looked like black bands).
+      const destX = Math.max(0, Math.round(shot.cropRect.x * scale));
+      const sx = destX;
+      const sy = Math.max(0, Math.round(shot.cropRect.y * scale));
+      const sw = Math.min(Math.round(shot.cropRect.width * scale), img.naturalWidth - sx, canvasWidth - destX);
+      const sh = Math.min(sliceHeightPx, img.naturalHeight - sy);
+      ctx.drawImage(img, sx, sy, sw, sh, destX, destY, sw, sh);
+    }
+
+    destY += sliceHeightPx;
   });
 
   return new Promise((resolve, reject) => {

@@ -370,16 +370,13 @@ function findFullPageScroller() {
   const r = scroller.getBoundingClientRect();
   return {
     scrollHeight: scroller.scrollHeight,
-    scrollWidth: scroller.scrollWidth,
     viewportHeight: scroller.clientHeight,
+    windowInnerHeight: window.innerHeight,
     originalScrollTop: scroller.scrollTop,
-    // Where the scroller sits within the browser viewport — captureVisibleTab
-    // always grabs the *whole* viewport, so if an inner container is doing
-    // the scrolling (not the page itself), each shot needs to be cropped
-    // down to just that container's bounds before stitching.
-    cropX: Math.max(0, r.left),
-    cropY: Math.max(0, r.top),
-    cropWidth: scroller.clientWidth,
+    isDocScroller: scroller === docScroller,
+    // Where the scroller sits within the browser viewport. Only used when
+    // it's an inner container (not the page itself) — see captureFullPageScreenshot.
+    rect: { x: Math.max(0, r.left), y: Math.max(0, r.top), width: scroller.clientWidth },
   };
 }
 
@@ -409,7 +406,7 @@ async function captureFullPageScreenshot() {
     func: findFullPageScroller,
   });
 
-  const { scrollHeight, viewportHeight, originalScrollTop, cropX, cropY, cropWidth } = metrics;
+  const { scrollHeight, viewportHeight, windowInnerHeight, originalScrollTop, isDocScroller, rect } = metrics;
   const steps = Math.max(1, Math.ceil(scrollHeight / viewportHeight));
   const shots = [];
 
@@ -417,12 +414,13 @@ async function captureFullPageScreenshot() {
   // calls per second — anything faster can silently return a stale/repeated
   // frame instead of erroring, which also looked like "it's not scrolling".
   const CAPTURE_INTERVAL_MS = 550;
+  let prevY = 0;
 
   try {
     for (let i = 0; i < steps; i++) {
       const targetY = Math.min(i * viewportHeight, Math.max(0, scrollHeight - viewportHeight));
 
-      const [{ result: actualY }] = await chrome.scripting.executeScript({
+      await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         func: scrollFullPageScrollerTo,
         args: [targetY],
@@ -430,7 +428,29 @@ async function captureFullPageScreenshot() {
 
       await new Promise((r) => setTimeout(r, CAPTURE_INTERVAL_MS));
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-      shots.push({ dataUrl, scrollY: actualY >= 0 ? actualY : targetY });
+
+      if (isDocScroller) {
+        // Whole-page scroll — the captured frame *is* the scrolled viewport.
+        shots.push({ dataUrl, sliceHeight: viewportHeight });
+      } else if (i === 0) {
+        // First frame of an inner-container page legitimately shows the
+        // full shell (header/sidebar) once — its height is the *whole*
+        // browser viewport, not just the scrolling container's height.
+        shots.push({ dataUrl, sliceHeight: windowInnerHeight });
+      } else {
+        // Later frames of an inner-container page only reveal new content
+        // *within that container* — crop out everything else (the fixed
+        // header/sidebar shell around it) so it isn't repeated in every
+        // slice. Only the bottom `delta` px are new; the rest of this frame
+        // duplicates what the previous slice already captured.
+        const delta = Math.max(1, Math.min(targetY - prevY, viewportHeight));
+        shots.push({
+          dataUrl,
+          sliceHeight: delta,
+          cropRect: { x: rect.x, y: rect.y + (viewportHeight - delta), width: rect.width },
+        });
+      }
+      prevY = targetY;
     }
   } finally {
     await chrome.scripting
@@ -446,11 +466,6 @@ async function captureFullPageScreenshot() {
   await saveRecording(id, null, {
     kind: "screenshot-fullpage",
     shots,
-    viewportHeight,
-    scrollHeight,
-    cropX,
-    cropY,
-    cropWidth,
   });
   chrome.tabs.create({ url: chrome.runtime.getURL(`screenshot.html?id=${id}`) });
 }
