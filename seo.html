@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>On-Page SEO Checker</title>
+    <link rel="stylesheet" href="headings.css" />
+    <link rel="stylesheet" href="seo.css" />
+  </head>
+  <body>
+    <header>
+      <div class="title-row">
+        <h1>On-Page SEO Checker</h1>
+        <button id="refresh-btn" class="small-btn" type="button">Recheck</button>
+      </div>
+      <p id="page-url"></p>
+    </header>
+
+    <main>
+      <p id="message" role="status"></p>
+
+      <div id="report" hidden>
+        <section class="score-card" aria-label="Score">
+          <div id="score-ring"><span id="score"></span></div>
+          <div>
+            <p id="score-label"></p>
+            <p id="score-counts"></p>
+            <p id="score-note">Our own guide, not a Google score</p>
+          </div>
+        </section>
+        <details id="snapshots" class="section">
+          <summary>Snapshots <span id="snapshot-count" class="tally info"></span></summary>
+          <ul id="snapshot-list"></ul>
+        </details>
+        <p id="blocked" hidden>This page can't appear in Google search. Fix that first, under Indexability.</p>
+
+        <label class="field">
+          <span>Target keyword (optional)</span>
+          <input id="keyword" type="text" placeholder="e.g. running shoes" autocomplete="off" />
+        </label>
+
+        <section class="preview" aria-label="Google result preview">
+          <p class="preview-label">Google preview (approximate)</p>
+          <p id="serp-url"></p>
+          <p id="serp-title"></p>
+          <p id="serp-description"></p>
+          <details>
+            <summary>Try another title or description</summary>
+            <label class="field">
+              <span>Title <span id="try-title-size"></span></span>
+              <input id="try-title" type="text" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Description <span id="try-description-size"></span></span>
+              <textarea id="try-description" rows="3"></textarea>
+            </label>
+          </details>
+        </section>
+
+        <section id="social" class="preview" aria-label="Social share preview">
+          <p class="preview-label">Social share preview (approximate)</p>
+          <img id="social-image" alt="" referrerpolicy="no-referrer" />
+          <p id="social-title"></p>
+          <p id="social-description"></p>
+        </section>
+
+        <button id="highlight-btn" class="small-btn" type="button" aria-pressed="false">Highlight links on the page</button>
+        <p id="highlight-key" hidden>
+          <span class="key internal">Internal</span> <span class="key external">External</span>
+          <span class="key nofollow">Nofollow</span>
+        </p>
+
+        <div class="tabs" role="group" aria-label="Show">
+          <button id="show-all" type="button" aria-pressed="true">All checks</button>
+          <button id="show-problems" type="button" aria-pressed="false">Problems only</button>
+        </div>
+
+        <div id="sections"></div>
+
+        <div class="export" role="group" aria-label="Export report">
+          <button id="copy-btn" class="small-btn" type="button">Copy report</button>
+          <button id="prompt-btn" class="small-btn" type="button">Copy fix prompt</button>
+          <button id="md-btn" class="small-btn" type="button">Download .md</button>
+          <button id="json-btn" class="small-btn" type="button">Download .json</button>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="seo.js"></script>
+  </body>
+</html>

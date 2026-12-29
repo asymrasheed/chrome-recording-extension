@@ -8,6 +8,7 @@ const views = {
 const openRecordingBtn = document.getElementById("open-recording-btn");
 const openScreenshotBtn = document.getElementById("open-screenshot-btn");
 const openHeadingsBtn = document.getElementById("open-headings-btn");
+const openSeoBtn = document.getElementById("open-seo-btn");
 const backBtns = document.querySelectorAll("[data-back]");
 
 const micCheckbox = document.getElementById("mic-checkbox");
@@ -81,7 +82,7 @@ chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
   activeTabId = tab?.id ?? null;
 });
 
-openHeadingsBtn.addEventListener("click", async () => {
+async function openSidePanel(page) {
   clearError();
   if (activeTabId === null) {
     showError("No active tab found.");
@@ -90,16 +91,19 @@ openHeadingsBtn.addEventListener("click", async () => {
   try {
     const configured = chrome.sidePanel.setOptions({
       tabId: activeTabId,
-      path: `headings.html?tabId=${activeTabId}`,
+      path: `${page}?tabId=${activeTabId}`,
       enabled: true,
     });
     const opened = chrome.sidePanel.open({ tabId: activeTabId });
     await Promise.all([configured, opened]);
     window.close();
   } catch (err) {
-    showError(err.message || "Could not open the Heading Map.");
+    showError(err.message || "Could not open the side panel.");
   }
-});
+}
+
+openHeadingsBtn.addEventListener("click", () => openSidePanel("headings.html"));
+openSeoBtn.addEventListener("click", () => openSidePanel("seo.html"));
 
 backBtns.forEach((btn) => btn.addEventListener("click", () => goTo("menu")));
 

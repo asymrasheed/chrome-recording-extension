@@ -9,6 +9,7 @@ It can also record the whole browser window. Entire-screen recording was
 intentionally removed — see [Notes](#notes).
 
 A **Heading Map** side panel shows the page's heading structure and landmarks.
+An **On-Page SEO Checker** side panel scores the page and lists what to fix.
 
 ## Load it in Chrome
 
@@ -59,6 +60,46 @@ Opens a side panel for the current tab.
   from the extension icon again, because access is granted per site visit.
 - Content inside iframes isn't included.
 
+### On-Page SEO Checker
+
+Opens a side panel for the current tab with a 0–100 score and a checklist.
+
+- **Checks** — title, description, URL, HTTP status, robots rules, canonical
+  (and whether its target works), HTML size, sitemap, hreflang, headings,
+  content, readability (English), images, links, structured data fields,
+  social tags, performance, security and analytics.
+- **JavaScript** — compares the original HTML with the finished page, and with
+  what a signed-out visitor gets.
+- **AI search** — whether Google's AI answers can use the page, and which AI
+  crawlers robots.txt blocks.
+- Rules follow Google's documentation as of December 2026. Common conventions
+  Google doesn't back (text lengths, word counts, heading order) weigh little
+  or nothing and are labelled as such.
+- **Previews** — Google and social previews, with a place to try other titles.
+- **Highlight links** — outlines internal, external and nofollow links.
+- **Tables** — every image, link and loaded file, sortable by column.
+- **Check links / Measure sizes** — run on request, only for the site being
+  viewed and without cookies. Addresses that look like actions (log out,
+  delete…) are never visited. Other sites show as not checked.
+- **Snapshots** — keeps up to 30 results per page and what changed.
+- **Target keyword** — checks where the phrase is used. It doesn't change the
+  score, so scores stay comparable.
+- **Score** — a weighted average: passed checks count in full, "to improve"
+  ones count half. A page that can't be indexed is capped at 40. Speed
+  timings, security headers and anything that couldn't be checked don't count.
+- Click an image, link or heading in the list to find it on the page.
+- Copy the report, download it as Markdown or JSON, or copy a prompt that asks
+  an AI assistant to fix the problems.
+- The keyword and snapshots are remembered per page in
+  `chrome.storage.local` (not in Incognito); **Clear all recordings & data**
+  removes them.
+- Every check requests the page itself, its
+  canonical address, `/robots.txt`, `/sitemap.xml` and `/llms.txt` from the
+  site being checked. Nothing is sent anywhere else, apart from loading
+  the page's own share image for the preview.
+- The score is a guide based on common practice, not a Google metric.
+  Iframes aren't included.
+
 ### Exporting a recording (preview tab)
 
 - **Format** — WebM, MP4, or GIF. MP4 uses Chrome's native MediaRecorder MP4
@@ -84,7 +125,7 @@ Opens a side panel for the current tab.
 - **Clear all recordings & data** (popup footer) wipes everything the
   extension has stored: `chrome.storage.local` state and the IndexedDB
   database holding recordings/screenshots. Blocked while a recording is in
-  progress. This is the only persistent storage the extension uses — nothing
+  progress. These are the only persistent storage the extension uses — nothing
   else is written to disk until you explicitly click Download.
 
 ## How it works

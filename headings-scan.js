@@ -44,7 +44,7 @@ export function scanPage() {
         const part =
           clean(child.getAttribute("aria-label") || "") ||
           (child.localName === "img" ? child.alt : contentText(child));
-        text += child.localName === "br" || !/^(inline|contents)/.test(display) ? ` ${part} ` : part;
+        text += /^(br|img)$/.test(child.localName) || !/^(inline|contents)/.test(display) ? ` ${part} ` : part;
       }
     }
     return text;
