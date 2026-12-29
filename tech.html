@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Technology Checker</title>
+    <link rel="stylesheet" href="headings.css" />
+    <link rel="stylesheet" href="tech.css" />
+  </head>
+  <body>
+    <header>
+      <div class="title-row">
+        <h1>Technology Checker</h1>
+        <button id="copy-btn" class="small-btn" type="button" disabled>Copy</button>
+        <button id="csv-btn" class="small-btn" type="button" disabled>CSV</button>
+        <button id="refresh-btn" class="small-btn" type="button">Recheck</button>
+      </div>
+      <p id="page-title"></p>
+    </header>
+
+    <main>
+      <div id="access" hidden>
+        <p>To check every tab automatically, allow access to all websites. Chrome will ask you to confirm.</p>
+        <button class="small-btn" type="button">Allow on all websites</button>
+      </div>
+      <p id="message" role="status"></p>
+      <div id="results"></div>
+      <p id="note" hidden>
+        Recognises about <span id="rule-count"></span> common technologies. Ones used only on the server, or not on the
+        list, won't show.
+      </p>
+    </main>
+    <script type="module" src="tech.js"></script>
+  </body>
+</html>

@@ -10,6 +10,7 @@ intentionally removed — see [Notes](#notes).
 
 A **Heading Map** side panel shows the page's heading structure and landmarks.
 An **On-Page SEO Checker** side panel scores the page and lists what to fix.
+A **Technology Checker** side panel shows what a website is built with.
 
 ## Load it in Chrome
 
@@ -110,6 +111,20 @@ Opens a side panel with a 0–100 score and a checklist for the current tab (see
   the page's own share image for the preview.
 - The score is a guide based on common practice, not a Google metric.
   Iframes aren't included.
+
+### Technology Checker
+
+Opens a side panel that lists the technologies a website uses, by category,
+with versions where the site reveals them and how each one was found.
+
+- Looks at loaded files, meta tags, page elements and styles, page variables,
+  cookie names (never values) and the site's response headers.
+- **Copy** the list, or download it as **CSV**. Each row has the page address,
+  so files from different sites can be combined and compared.
+- The rules in `tech-rules.js` were written for this extension and cover common
+  technologies. Add an entry there to recognise another one.
+- Everything is checked in the browser. The only request goes to the site
+  itself, to read its headers.
 
 ### Exporting a recording (preview tab)
 

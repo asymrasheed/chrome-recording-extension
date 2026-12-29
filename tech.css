@@ -1,0 +1,82 @@
+/* Technology Checker. Loaded after headings.css, which has the shared base. */
+
+[hidden] {
+  display: none !important;
+}
+
+main {
+  padding: 12px 14px 24px;
+}
+
+#message {
+  padding: 0 0 10px;
+}
+
+.small-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+h2 {
+  margin: 14px 0 6px;
+  color: #9799a6;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+h2:first-child {
+  margin-top: 0;
+}
+
+.tech {
+  display: flex;
+  gap: 10px;
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  border: 1px solid #2a2c37;
+  border-radius: 9px;
+  background: #1b1c24;
+  line-height: 1.4;
+}
+
+.initial {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: #2b2f55;
+  color: #b3b9ff;
+  font-weight: 700;
+}
+
+.tech > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tech a {
+  color: #e8e9ee;
+  font-weight: 600;
+}
+
+.version {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #232530;
+  color: #b7b9c4;
+  font-size: 11.5px;
+}
+
+.evidence,
+#note {
+  color: #9799a6;
+  font-size: 11.5px;
+}
+
+#note {
+  margin-top: 14px;
+  line-height: 1.5;
+}

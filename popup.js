@@ -9,6 +9,7 @@ const openRecordingBtn = document.getElementById("open-recording-btn");
 const openScreenshotBtn = document.getElementById("open-screenshot-btn");
 const openHeadingsBtn = document.getElementById("open-headings-btn");
 const openSeoBtn = document.getElementById("open-seo-btn");
+const openTechBtn = document.getElementById("open-tech-btn");
 const backBtns = document.querySelectorAll("[data-back]");
 
 const micCheckbox = document.getElementById("mic-checkbox");
@@ -105,6 +106,7 @@ async function openSidePanel(page) {
 
 openHeadingsBtn.addEventListener("click", () => openSidePanel("headings.html"));
 openSeoBtn.addEventListener("click", () => openSidePanel("seo.html"));
+openTechBtn.addEventListener("click", () => openSidePanel("tech.html"));
 
 backBtns.forEach((btn) => btn.addEventListener("click", () => goTo("menu")));
 

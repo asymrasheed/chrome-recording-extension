@@ -5,6 +5,7 @@ import { collectSeo, collectSeoExtras, checkLinkBatch, measureBatch, fetchPageFa
 import { analyzeSeo, toMarkdown, toFixPrompt, SECTIONS, TITLE_MAX_PX } from "./seo-analyze.js";
 import { createPdf } from "./seo-pdf.js";
 import { followActiveTab, offerAccess, unreadableMessage } from "./panel-tab.js";
+import { copyText, saveFile, csvBlob } from "./panel-export.js";
 
 const MAX_ITEMS = 200;
 const MAX_ROWS = 500;
@@ -307,10 +308,8 @@ function renderTable({ columns, rows }, key) {
   const csv = make("button", "small-btn", "Download CSV");
   csv.type = "button";
   csv.addEventListener("click", () => {
-    // A leading = + - or @ would run as a formula in a spreadsheet.
-    const quote = (cell) => `"${String(cell.text ?? cell).replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
-    const lines = [columns, ...rows.map((r) => r.cells)].map((cells) => cells.map(quote).join(","));
-    download(`\uFEFF${lines.join("\r\n")}`, "text/csv", "csv");
+    const lines = [columns, ...rows.map((r) => r.cells)].map((cells) => cells.map((cell) => cell.text ?? cell));
+    saveFile(csvBlob(lines), `seo-report-${new URL(report.url).hostname || "page"}.csv`);
   });
   if (rows.length > MAX_ROWS) wrap.append(make("p", "check-detail", `Showing ${MAX_ROWS} of ${rows.length}.`));
   const holder = make("div");
@@ -541,21 +540,6 @@ function measureSizes() {
   });
 }
 
-async function copyText(button, text) {
-  const label = button.textContent;
-  button.disabled = true;
-  try {
-    await navigator.clipboard.writeText(text);
-    button.textContent = "Copied!";
-  } catch (err) {
-    button.textContent = "Copy failed";
-  }
-  setTimeout(() => {
-    button.textContent = label;
-    button.disabled = false;
-  }, 1600);
-}
-
 async function locate(index) {
   const result = await runInPage(goToItem, index).catch(() => "gone");
   $("message").textContent =
@@ -568,14 +552,6 @@ const markdown = () => toMarkdown(report, $("keyword").value.trim(), new Date().
 function download(text, type, extension) {
   const name = new URL(report.url).hostname || "page";
   saveFile(new Blob([text], { type }), `seo-report-${name}.${extension}`);
-}
-
-function saveFile(blob, filename) {
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 $("refresh-btn").addEventListener("click", scan);
