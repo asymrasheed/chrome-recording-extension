@@ -35,11 +35,11 @@ intentionally removed — see [Notes](#notes).
 
 - **Screenshot Visible Area** — captures exactly what's on screen via
   `chrome.tabs.captureVisibleTab()`, opens instantly in a preview tab.
-- **Screenshot Full Page** — scrolls through the entire page in viewport-sized
-  steps, capturing and stitching each step into one tall PNG. Capped
-  implicitly by how long the page is; fixed/sticky headers or footers will
-  repeat in each captured slice, a known limitation of scroll-and-stitch
-  screenshots.
+- **Screenshot Full Page** — scrolls through the page once to load lazy
+  content, then captures it screen by screen and stitches one tall PNG. Stay
+  on the tab until it finishes. Fixed headers and buttons appear only once.
+  Extremely long pages are scaled down to fit Chrome's image size limit, and
+  endless feeds stop after 150 screens.
 - Both open in a preview tab with **Download PNG** and **Discard** buttons.
 
 ### Exporting a recording (preview tab)

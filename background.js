@@ -363,175 +363,191 @@ async function captureAreaScreenshot() {
   return { cancelled: false };
 }
 
-// Finds the element that actually scrolls the page's content. Most pages
-// scroll via the document itself, but plenty of modern layouts (fixed-shell
-// apps, dashboards) scroll an inner container instead — window.scrollTo()
-// silently does nothing on those, which looked like "it's not scrolling at
-// all". Tags whichever element it picks with a data attribute so later
-// injected calls can re-find the *same* element (DOM nodes can't be passed
-// between separate executeScript calls).
-function findFullPageScroller() {
-  const marker = "data-ext-fullpage-scroller";
+// --- Full-page screenshot -------------------------------------------------
+// The functions down to restoreFullPage() are injected into the page, so each
+// must be self-contained. They find "the scroller" again through a data
+// attribute, since DOM nodes can't be passed between executeScript calls.
+
+// Applied while capturing. Sticky elements go back to their natural place in
+// the page; fixed ones are hidden once the first frame has shown them.
+const FULLPAGE_CSS = `
+  * { scroll-behavior: auto !important; scroll-snap-type: none !important; }
+  [data-ext-fullpage-pin="sticky"] { position: relative !important; inset: auto !important; }
+  [data-ext-fullpage-pin="fixed"], [data-ext-fullpage-pin="fixed"] * {
+    visibility: hidden !important; transition: none !important; animation: none !important;
+  }
+`;
+
+// Most pages scroll via the document, but app-style layouts scroll an inner
+// container instead. Picks the right one, then scrolls through it once so
+// lazy-loaded content exists (and has its final height) before capturing.
+async function prepareFullPage() {
   const docScroller = document.scrollingElement || document.documentElement;
+  const originalDocScrollTop = docScroller.scrollTop;
+  const docOverflow = docScroller.scrollHeight - docScroller.clientHeight;
   let scroller = docScroller;
-  if (docScroller.scrollHeight - docScroller.clientHeight <= 10) {
-    let best = null;
+
+  if (docOverflow < window.innerHeight * 0.25) {
     let bestScore = 0;
-    const candidates = document.body ? document.body.querySelectorAll("*") : [];
-    for (const el of candidates) {
+    for (const el of document.body ? document.body.querySelectorAll("*") : []) {
       const overflow = el.scrollHeight - el.clientHeight;
-      if (overflow > 40 && el.clientHeight > window.innerHeight * 0.4) {
-        const score = overflow * el.clientWidth;
-        if (score > bestScore) {
-          bestScore = score;
-          best = el;
-        }
+      if (overflow <= Math.max(40, docOverflow) || el.clientHeight <= window.innerHeight * 0.4) continue;
+      if (!/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) continue;
+      const score = overflow * el.clientWidth;
+      if (score > bestScore) {
+        bestScore = score;
+        scroller = el;
       }
     }
-    if (best) scroller = best;
   }
-  scroller.setAttribute(marker, "1");
+  scroller.setAttribute("data-ext-fullpage-scroller", "1");
+  const originalScrollTop = scroller.scrollTop;
+
+  const deadline = Date.now() + 10000; // don't chase endless feeds forever
+  for (let y = 0; y < scroller.scrollHeight && Date.now() < deadline; y += scroller.clientHeight || 500) {
+    scroller.scrollTop = y;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  docScroller.scrollTop = 0;
+  scroller.scrollTop = 0;
+
+  return { originalScrollTop, originalDocScrollTop };
+}
+
+// Marks sticky or fixed elements so FULLPAGE_CSS applies to them. Repeated
+// for every frame because many headers only become fixed after scrolling.
+function pinFullPageElements(kind) {
+  const scroller = document.querySelector("[data-ext-fullpage-scroller]");
+  for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+    if (el.hasAttribute("data-ext-fullpage-pin")) continue;
+    if (getComputedStyle(el).position !== kind) continue;
+    // Hiding a fixed app shell would hide the very content being captured.
+    if (kind === "fixed" && scroller && el.contains(scroller)) continue;
+    el.setAttribute("data-ext-fullpage-pin", kind);
+  }
+}
+
+function scrollFullPageTo(y) {
+  const scroller = document.querySelector("[data-ext-fullpage-scroller]");
+  if (!scroller) throw new Error("The page changed while it was being captured. Please try again.");
+  scroller.scrollTop = y;
+}
+
+// Waits briefly for on-screen images, then reports where things really are.
+async function measureFullPage() {
+  const deadline = Date.now() + 2000;
+  const imagePending = () =>
+    [...document.images].some((img) => {
+      if (img.complete) return false;
+      const r = img.getBoundingClientRect();
+      return r.width > 0 && r.bottom > 0 && r.top < window.innerHeight;
+    });
+  while (imagePending() && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  const scroller = document.querySelector("[data-ext-fullpage-scroller]");
+  if (!scroller) throw new Error("The page changed while it was being captured. Please try again.");
+  const isDocScroller = scroller === (document.scrollingElement || document.documentElement);
   const r = scroller.getBoundingClientRect();
+  const top = isDocScroller ? 0 : Math.max(0, r.top + scroller.clientTop);
+  const left = isDocScroller ? 0 : Math.max(0, r.left + scroller.clientLeft);
   return {
+    isDocScroller,
+    scrollTop: scroller.scrollTop,
     scrollHeight: scroller.scrollHeight,
-    viewportHeight: scroller.clientHeight,
-    windowInnerHeight: window.innerHeight,
-    originalScrollTop: scroller.scrollTop,
-    isDocScroller: scroller === docScroller,
-    // Where the scroller sits within the browser viewport. Only used when
-    // it's an inner container (not the page itself) — see captureFullPageScreenshot.
-    rect: { x: Math.max(0, r.left), y: Math.max(0, r.top), width: scroller.clientWidth },
+    windowWidth: window.innerWidth,
+    windowHeight: window.innerHeight,
+    // The on-screen part of the scroller, excluding its scrollbars.
+    view: {
+      top,
+      left,
+      width: Math.min(scroller.clientWidth, window.innerWidth - left),
+      height: Math.min(scroller.clientHeight, window.innerHeight - top),
+    },
   };
 }
 
-function scrollFullPageScrollerTo(y) {
-  const scroller = document.querySelector("[data-ext-fullpage-scroller]") || document.scrollingElement;
-  if (!scroller) return -1;
-  if (scroller.scrollTo) scroller.scrollTo({ top: y, left: 0, behavior: "instant" });
-  else scroller.scrollTop = y;
-  return scroller.scrollTop;
-}
-
-function releaseFullPageScroller(y) {
-  const scroller = document.querySelector("[data-ext-fullpage-scroller]") || document.scrollingElement;
+function restoreFullPage(originalScrollTop, originalDocScrollTop) {
+  document
+    .querySelectorAll("[data-ext-fullpage-pin]")
+    .forEach((el) => el.removeAttribute("data-ext-fullpage-pin"));
+  const scroller = document.querySelector("[data-ext-fullpage-scroller]");
+  const docScroller = document.scrollingElement || document.documentElement;
+  docScroller.scrollTo({ top: originalDocScrollTop, behavior: "instant" });
   if (scroller) {
-    if (scroller.scrollTo) scroller.scrollTo({ top: y, left: 0, behavior: "instant" });
-    else scroller.scrollTop = y;
+    scroller.scrollTo({ top: originalScrollTop, behavior: "instant" });
     scroller.removeAttribute("data-ext-fullpage-scroller");
   }
-}
-
-// Sticky/fixed elements (sticky sub-headers, floating CTA buttons, etc.)
-// stay pinned at the same on-screen spot no matter how far the page is
-// scrolled — captured naively, they'd show up again in every single slice.
-// The first frame is allowed to show them normally (that's their one
-// legitimate appearance); this hides them before any later frame is
-// captured, so they don't repeat.
-function freezeStickyAndFixed() {
-  const marker = "data-ext-frozen-sticky";
-  const elements = document.body ? document.body.querySelectorAll("*") : [];
-  for (const el of elements) {
-    const cs = getComputedStyle(el);
-    if (cs.position === "fixed" || cs.position === "sticky") {
-      const rect = el.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) continue;
-      el.setAttribute(marker, el.style.visibility || " "); // \0 marks "had no inline value"
-      el.style.setProperty("visibility", "hidden", "important");
-    }
-  }
-}
-
-function unfreezeStickyAndFixed() {
-  const marker = "data-ext-frozen-sticky";
-  document.querySelectorAll(`[${marker}]`).forEach((el) => {
-    const original = el.getAttribute(marker);
-    if (original && original !== " ") el.style.setProperty("visibility", original);
-    else el.style.removeProperty("visibility");
-    el.removeAttribute(marker);
-  });
 }
 
 async function captureFullPageScreenshot() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   assertCapturableTab(tab);
 
-  const [{ result: metrics }] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: findFullPageScroller,
-  });
+  const target = { tabId: tab.id };
+  const run = async (func, ...args) => {
+    const [{ result }] = await chrome.scripting.executeScript({ target, func, args });
+    return result;
+  };
 
-  const { scrollHeight, viewportHeight, windowInnerHeight, originalScrollTop, isDocScroller, rect } = metrics;
-  const steps = Math.max(1, Math.ceil(scrollHeight / viewportHeight));
-  const shots = [];
-
-  // chrome.tabs.captureVisibleTab() is rate-limited to roughly a couple of
-  // calls per second — anything faster can silently return a stale/repeated
-  // frame instead of erroring, which also looked like "it's not scrolling".
+  // captureVisibleTab() allows about two calls per second. This also gives
+  // the page time to repaint after each scroll.
   const CAPTURE_INTERVAL_MS = 550;
-  let prevY = 0;
+  const MAX_FRAMES = 150;
+  const shots = [];
+  let original = { originalScrollTop: 0, originalDocScrollTop: 0 };
+  let first = null;
+  let contentHeight = 0;
 
   try {
-    for (let i = 0; i < steps; i++) {
-      const targetY = Math.min(i * viewportHeight, Math.max(0, scrollHeight - viewportHeight));
+    await chrome.scripting.insertCSS({ target, css: FULLPAGE_CSS });
+    original = await run(prepareFullPage);
+    await run(pinFullPageElements, "sticky");
 
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: scrollFullPageScrollerTo,
-        args: [targetY],
-      });
-
+    let targetY = 0;
+    while (shots.length < MAX_FRAMES) {
+      await run(scrollFullPageTo, targetY);
       await new Promise((r) => setTimeout(r, CAPTURE_INTERVAL_MS));
+      if (shots.length > 0) {
+        await run(pinFullPageElements, "fixed");
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const m = await run(measureFullPage);
+      if (!first) first = m;
+
+      // No further progress: the previous frame was already the last one.
+      const last = shots[shots.length - 1];
+      if (last && m.scrollTop <= last.scrollTop) break;
+
+      // captureVisibleTab() grabs whichever tab is in front.
+      if (!(await chrome.tabs.get(tab.id)).active) {
+        throw new Error("Capture stopped because you switched tabs. Stay on the page until it finishes.");
+      }
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+      shots.push({ dataUrl, scrollTop: m.scrollTop });
 
-      if (isDocScroller) {
-        // Whole-page scroll — the captured frame *is* the scrolled viewport.
-        shots.push({ dataUrl, sliceHeight: viewportHeight });
-      } else if (i === 0) {
-        // First frame of an inner-container page legitimately shows the
-        // full shell (header/sidebar) once — its height is the *whole*
-        // browser viewport, not just the scrolling container's height.
-        shots.push({ dataUrl, sliceHeight: windowInnerHeight });
-      } else {
-        // Later frames of an inner-container page only reveal new content
-        // *within that container* — crop out everything else (the fixed
-        // header/sidebar shell around it) so it isn't repeated in every
-        // slice. Only the bottom `delta` px are new; the rest of this frame
-        // duplicates what the previous slice already captured.
-        const delta = Math.max(1, Math.min(targetY - prevY, viewportHeight));
-        shots.push({
-          dataUrl,
-          sliceHeight: delta,
-          cropRect: { x: rect.x, y: rect.y + (viewportHeight - delta), width: rect.width },
-        });
-      }
-
-      if (i === 0 && steps > 1) {
-        // The first frame is done being captured — hide sticky/fixed
-        // elements before scrolling any further so they don't reappear in
-        // every subsequent slice.
-        await chrome.scripting
-          .executeScript({ target: { tabId: tab.id }, func: freezeStickyAndFixed })
-          .catch(() => {});
-      }
-      prevY = targetY;
+      const bottom = m.scrollTop + first.view.height;
+      contentHeight = Math.min(bottom, m.scrollHeight);
+      if (bottom >= m.scrollHeight - 1) break;
+      targetY = bottom;
     }
   } finally {
-    await chrome.scripting
-      .executeScript({ target: { tabId: tab.id }, func: unfreezeStickyAndFixed })
-      .catch(() => {});
-    await chrome.scripting
-      .executeScript({
-        target: { tabId: tab.id },
-        func: releaseFullPageScroller,
-        args: [originalScrollTop || 0],
-      })
-      .catch(() => {});
+    await run(restoreFullPage, original.originalScrollTop, original.originalDocScrollTop).catch(() => {});
+    await chrome.scripting.removeCSS({ target, css: FULLPAGE_CSS }).catch(() => {});
   }
 
   const id = crypto.randomUUID();
   await saveRecording(id, null, {
     kind: "screenshot-fullpage",
     shots,
+    layout: {
+      isDocScroller: first.isDocScroller,
+      windowWidth: first.windowWidth,
+      windowHeight: first.windowHeight,
+      view: first.view,
+      contentHeight,
+    },
   });
   chrome.tabs.create({ url: chrome.runtime.getURL(`screenshot.html?id=${id}`) });
 }
