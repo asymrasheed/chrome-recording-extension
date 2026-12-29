@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "All-in-One Tools",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "minimum_chrome_version": "116",
-  "description": "Record the current tab or the whole browser window, or capture a screenshot (visible area, a selection, or the full page), with optional microphone audio, and preview the result in a new tab. Also maps a page's headings and landmarks, checks its on-page SEO, and shows the technologies it uses.",
+  "description": "Record the current tab or the whole browser window, or capture a screenshot (visible area, a selection, or the full page), with optional microphone audio, and preview the result in a new tab. Also maps a page's headings and landmarks, checks its on-page SEO, shows the technologies it uses, and fills forms with test data.",
   "permissions": [
     "tabCapture",
     "activeTab",
     "scripting",
     "sidePanel",
-    "storage"
+    "storage",
+    "contextMenus"
   ],
   "optional_host_permissions": [
     "<all_urls>"
@@ -17,6 +18,20 @@
   "background": {
     "service_worker": "background.js",
     "type": "module"
+  },
+  "commands": {
+    "fake-page": {
+      "suggested_key": { "default": "Alt+Shift+F" },
+      "description": "Fill the whole page with fake data"
+    },
+    "fake-field": {
+      "suggested_key": { "default": "Alt+Shift+D" },
+      "description": "Fill the current field with fake data"
+    },
+    "fake-undo": {
+      "suggested_key": { "default": "Alt+Shift+U" },
+      "description": "Undo the last fake data fill"
+    }
   },
   "action": {
     "default_popup": "popup.html",

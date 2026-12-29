@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake Data</title>
+    <link rel="stylesheet" href="headings.css" />
+    <link rel="stylesheet" href="fake.css" />
+  </head>
+  <body>
+    <header>
+      <div class="title-row">
+        <h1>Fake Data</h1>
+        <button id="undo-btn" class="small-btn" type="button">Undo</button>
+      </div>
+      <p id="page-title"></p>
+      <button id="fill-btn" class="main-btn" type="button">Fill the whole page</button>
+      <p id="result" role="status"></p>
+    </header>
+
+    <main>
+      <div id="access" hidden>
+        <p>To fill forms on every tab, allow access to all websites. Chrome will ask you to confirm.</p>
+        <button class="small-btn" type="button">Allow on all websites</button>
+      </div>
+      <p id="message"></p>
+
+      <details open>
+        <summary>Fields on this page <span id="field-count"></span></summary>
+        <p class="hint">Choose what each field gets. Your choices are remembered for this website.</p>
+        <ul id="fields"></ul>
+      </details>
+
+      <details>
+        <summary>Person used</summary>
+        <p id="no-person" class="hint">The person's details appear here after the first fill.</p>
+        <dl id="person"></dl>
+        <div class="buttons">
+          <button id="new-person-btn" class="small-btn" type="button">New person</button>
+        </div>
+        <label class="check"><input id="keep-person" type="checkbox" /> Keep using this person, for example to sign up and then log in</label>
+      </details>
+
+      <details>
+        <summary>Settings</summary>
+        <label class="row">Country <select id="country"></select></label>
+        <label class="row">Email <input id="email" type="text" spellcheck="false" placeholder="example.com" /></label>
+        <p class="hint">A domain, or your own address to receive the emails: me@site.com becomes me+anna.koch12@site.com.</p>
+        <label class="row">Password <input id="password" type="text" spellcheck="false" placeholder="Random each time" /></label>
+        <label class="check"><input id="only-empty" type="checkbox" /> Only fill empty fields</label>
+        <label class="check"><input id="files" type="checkbox" /> Attach a sample file to upload fields</label>
+        <label class="check"><input id="autofill" type="checkbox" /> <span id="autofill-label">Fill this website automatically when a page opens</span></label>
+        <label class="check"><input id="alt-click" type="checkbox" /> Alt + double-click fills a field, Alt + Shift + double-click its form (Cmd on a Mac)</label>
+        <p id="phone-hint" class="hint"></p>
+        <p id="shortcuts" class="hint"></p>
+        <div class="buttons">
+          <button id="shortcuts-btn" class="small-btn" type="button">Change shortcuts</button>
+        </div>
+      </details>
+
+      <details>
+        <summary>Rules for all websites</summary>
+        <p class="hint">Any field whose name contains your text gets the value you choose, unless you set that field above.</p>
+        <ul id="rules"></ul>
+        <form id="rule-form">
+          <label class="row">Name contains <input id="rule-match" type="text" required placeholder="tax number" /></label>
+          <label class="row">Fill with <select id="rule-use"></select></label>
+          <label class="row" id="rule-value-row" hidden>Your text <input id="rule-value" type="text" /></label>
+          <div class="buttons"><button class="small-btn" type="submit">Add rule</button></div>
+        </form>
+        <details class="inner">
+          <summary>What “My own text” can include</summary>
+          <ul class="help">
+            <li><code>{{firstName}}</code>, <code>{{email}}</code>, <code>{{city}}</code> and the other kinds of data</li>
+            <li><code>{{pick red|green|blue}}</code> one of a list</li>
+            <li><code>{{random 1-50}}</code> a number in a range</li>
+            <li><code>{{pattern AA-####}}</code> A is a capital, ? a small letter, # a digit</li>
+            <li><code>{{csv Column}}</code> a column of your CSV file</li>
+          </ul>
+        </details>
+      </details>
+
+      <details>
+        <summary>Use my own data (CSV)</summary>
+        <p class="hint">Each fill uses the next row. Columns fill the fields with the same name, and the rest get fake data.</p>
+        <p id="csv-info"></p>
+        <div class="buttons">
+          <button id="csv-btn" class="small-btn" type="button">Choose CSV file</button>
+          <button id="csv-remove-btn" class="small-btn" type="button" hidden>Remove</button>
+        </div>
+        <input id="csv-file" type="file" accept=".csv,.tsv,.txt,text/csv" hidden />
+      </details>
+
+      <details>
+        <summary>Make a list of people</summary>
+        <label class="row">How many <input id="list-count" type="number" min="1" max="10000" value="100" /></label>
+        <div class="buttons">
+          <button id="list-csv-btn" class="small-btn" type="button">Download CSV</button>
+          <button id="list-json-btn" class="small-btn" type="button">Download JSON</button>
+        </div>
+      </details>
+
+      <details>
+        <summary>Backup</summary>
+        <p class="hint">Saves your settings, rules and CSV data to a file. “Clear all recordings &amp; data” removes them from the extension.</p>
+        <div class="buttons">
+          <button id="backup-btn" class="small-btn" type="button">Save backup</button>
+          <button id="restore-btn" class="small-btn" type="button">Restore</button>
+        </div>
+        <input id="restore-file" type="file" accept=".json,application/json" hidden />
+      </details>
+    </main>
+    <script type="module" src="fake.js"></script>
+  </body>
+</html>

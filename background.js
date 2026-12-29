@@ -16,6 +16,7 @@
 // visibly with a button, then minimizes itself once recording starts.
 
 import { saveRecording } from "./idb.js";
+import "./fake-background.js";
 
 const RECORDER_URL = "recorder.html";
 const DB_NAME = "recorder-db";

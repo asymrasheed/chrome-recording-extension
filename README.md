@@ -11,6 +11,7 @@ intentionally removed — see [Notes](#notes).
 A **Heading Map** side panel shows the page's heading structure and landmarks.
 An **On-Page SEO Checker** side panel scores the page and lists what to fix.
 A **Technology Checker** side panel shows what a website is built with.
+A **Fake Data** side panel fills forms with made-up test data.
 
 ## Load it in Chrome
 
@@ -125,6 +126,32 @@ with versions where the site reveals them and how each one was found.
   technologies. Add an entry there to recognise another one.
 - Everything is checked in the browser. The only request goes to the site
   itself, to read its headers.
+
+### Fake Data
+
+Fills forms with made-up but believable data. It never submits a form.
+
+- **Ways to fill:** the side panel, right-click → **Fake Data** (one field, a
+  chosen kind of data, the form, the page or selected fields), shortcuts
+  (Alt+Shift+F page, Alt+Shift+D field, Alt+Shift+U undo), and optionally
+  Alt+double-click or automatically when a page of a chosen website opens.
+- **One consistent person per fill:** the email matches the name, and the city,
+  state and postal code belong together. 13 countries.
+- Respects each field's length, range, step, pattern and choices. Handles
+  custom drop-downs, date and file fields, text editors, frames and lists that
+  load after an earlier answer.
+- Skips captchas, one-time codes, search boxes, hidden and locked fields, and
+  editors that already contain text.
+- **Undo** puts back what was there before. Custom drop-downs can't be undone.
+- Choose the data for any field (remembered per website), add rules for all
+  websites, or use the rows of your own CSV file.
+- **Tricky values** in the right-click menu help find bugs: long text, emoji,
+  HTML, invalid emails, very large numbers.
+- Emails use `example.com`, which nobody can receive, unless you change it.
+  Card numbers are payment providers' published test numbers.
+- Settings, rules, CSV data and the last person are kept on this computer.
+- Code: `fake-people.js` (names and places), `fake-values.js` (values),
+  `fake-plan.js` (what each field is), `fake-page.js` (runs in the page).
 
 ### Exporting a recording (preview tab)
 
