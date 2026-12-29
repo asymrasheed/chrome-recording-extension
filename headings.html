@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Heading Map</title>
+    <link rel="stylesheet" href="headings.css" />
+  </head>
+  <body>
+    <header>
+      <div class="title-row">
+        <h1>Heading Map</h1>
+        <button id="copy-btn" class="small-btn" type="button">Copy</button>
+        <button id="refresh-btn" class="small-btn" type="button">Refresh</button>
+      </div>
+      <p id="page-title"></p>
+
+      <div class="tabs" role="group" aria-label="View">
+        <button id="headings-tab" type="button" aria-pressed="true">Headings</button>
+        <button id="landmarks-tab" type="button" aria-pressed="false">Landmarks</button>
+      </div>
+
+      <input id="search" type="search" placeholder="Search…" aria-label="Search" />
+
+      <div id="levels" role="group" aria-label="Show levels down to"></div>
+
+      <label class="hidden-toggle">
+        <input id="show-hidden" type="checkbox" />
+        <span>Show hidden items</span>
+      </label>
+    </header>
+
+    <main>
+      <p id="message" role="status"></p>
+      <ul id="problems"></ul>
+      <ul id="tree"></ul>
+    </main>
+    <script type="module" src="headings.js"></script>
+  </body>
+</html>

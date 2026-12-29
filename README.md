@@ -8,6 +8,8 @@ you can review, trim/merge (video), and download it.
 It can also record the whole browser window. Entire-screen recording was
 intentionally removed — see [Notes](#notes).
 
+A **Heading Map** side panel shows the page's heading structure and landmarks.
+
 ## Load it in Chrome
 
 1. Open `chrome://extensions`
@@ -41,6 +43,21 @@ intentionally removed — see [Notes](#notes).
   Extremely long pages are scaled down to fit Chrome's image size limit, and
   endless feeds stop after 150 screens.
 - Both open in a preview tab with **Download PNG** and **Discard** buttons.
+
+### Heading Map
+
+Opens a side panel for the current tab.
+
+- **Headings** — H1–H6 and `role="heading"`, indented by level. Flags a
+  missing H1, a first heading that isn't an H1, skipped levels and empty
+  headings.
+- **Landmarks** — main, navigation, banner and so on. Flags a missing main,
+  wrongly nested or duplicated landmarks, and repeats without distinct labels.
+- Click an item to scroll to it and highlight it. Search, limit by level, show
+  hidden items, or copy the list as text.
+- Updates itself as the page changes. After moving to another site, open it
+  from the extension icon again, because access is granted per site visit.
+- Content inside iframes isn't included.
 
 ### Exporting a recording (preview tab)
 
