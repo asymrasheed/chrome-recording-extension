@@ -45,9 +45,20 @@ An **On-Page SEO Checker** side panel scores the page and lists what to fix.
   endless feeds stop after 150 screens.
 - Both open in a preview tab with **Download PNG** and **Discard** buttons.
 
+### Side panels
+
+- Opening a panel opens it in every browser window, and it stays open for all
+  tabs, new ones included. A window opened later needs it opened again.
+- To read each tab without clicking the extension icon there first, the panel
+  offers **Allow on all websites**. It's optional and can be withdrawn in
+  `chrome://extensions`. Without it, only tabs where you clicked the icon work.
+- While the SEO Checker is open, every page you switch to is checked and its
+  score saved on this computer (the 200 most recent pages).
+
 ### Heading Map
 
-Opens a side panel for the current tab.
+Opens a side panel that follows you from tab to tab (see
+[Side panels](#side-panels)).
 
 - **Headings** — H1–H6 and `role="heading"`, indented by level. Flags a
   missing H1, a first heading that isn't an H1, skipped levels and empty
@@ -56,13 +67,13 @@ Opens a side panel for the current tab.
   wrongly nested or duplicated landmarks, and repeats without distinct labels.
 - Click an item to scroll to it and highlight it. Search, limit by level, show
   hidden items, or copy the list as text.
-- Updates itself as the page changes. After moving to another site, open it
-  from the extension icon again, because access is granted per site visit.
+- Updates itself as the page changes.
 - Content inside iframes isn't included.
 
 ### On-Page SEO Checker
 
-Opens a side panel for the current tab with a 0–100 score and a checklist.
+Opens a side panel with a 0–100 score and a checklist for the current tab (see
+[Side panels](#side-panels)).
 
 - **Checks** — title, description, URL, HTTP status, robots rules, canonical
   (and whether its target works), HTML size, sitemap, hreflang, headings,
@@ -88,7 +99,7 @@ Opens a side panel for the current tab with a 0–100 score and a checklist.
   ones count half. A page that can't be indexed is capped at 40. Speed
   timings, security headers and anything that couldn't be checked don't count.
 - Click an image, link or heading in the list to find it on the page.
-- Copy the report, download it as Markdown or JSON, or copy a prompt that asks
+- Copy the report, download it as PDF, Markdown or JSON, or copy a prompt that asks
   an AI assistant to fix the problems.
 - The keyword and snapshots are remembered per page in
   `chrome.storage.local` (not in Incognito); **Clear all recordings & data**

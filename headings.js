@@ -1,10 +1,11 @@
-// Side panel for the Heading Map tool. It belongs to one tab (?tabId=…).
+// Side panel for the Heading Map tool. Follows the active tab.
 
 import { scanPage, goToItem, analyzeHeadings, analyzeLandmarks } from "./headings-scan.js";
+import { followActiveTab, offerAccess, unreadableMessage } from "./panel-tab.js";
 
 const RESCAN_INTERVAL_MS = 3000; // picks up content that loads or changes later
 
-const tabId = Number(new URLSearchParams(location.search).get("tabId"));
+let tabId = null; // the tab being shown
 const $ = (id) => document.getElementById(id);
 
 let view = "headings"; // or "landmarks"
@@ -19,10 +20,12 @@ async function runInPage(func, ...args) {
 }
 
 async function scan() {
-  if (scanning) return;
+  if (scanning || tabId === null) return;
   scanning = true;
+  const scannedTab = tabId;
   try {
     const result = await runInPage(scanPage);
+    if (scannedTab !== tabId) return;
     const json = JSON.stringify(result);
     if (json === lastScan) return;
     lastScan = json;
@@ -34,14 +37,15 @@ async function scan() {
     $("message").textContent = "";
     render();
   } catch (err) {
+    const message = await unreadableMessage();
+    if (scannedTab !== tabId) return;
     lastScan = null;
     data = null;
     render();
-    $("message").textContent =
-      "This page can't be read. If you moved to another site, click the extension icon and open " +
-      "Heading Map again. Chrome's own pages and the Web Store are always blocked.";
+    $("message").textContent = message;
   } finally {
     scanning = false;
+    if (scannedTab !== tabId) scan(); // the tab changed meanwhile
   }
 }
 
@@ -164,5 +168,13 @@ setInterval(() => {
   if (!document.hidden) scan();
 }, RESCAN_INTERVAL_MS);
 
+offerAccess(scan);
 render();
-scan();
+followActiveTab((id) => {
+  tabId = id;
+  lastScan = null;
+  data = null;
+  $("message").textContent = "";
+  render();
+  scan();
+});

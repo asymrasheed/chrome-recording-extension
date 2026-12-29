@@ -16,6 +16,10 @@
     </header>
 
     <main>
+      <div id="access" hidden>
+        <p>To check every tab automatically, allow access to all websites. Chrome will ask you to confirm.</p>
+        <button class="small-btn" type="button">Allow on all websites</button>
+      </div>
       <p id="message" role="status"></p>
 
       <div id="report" hidden>
@@ -27,6 +31,13 @@
             <p id="score-note">Our own guide, not a Google score</p>
           </div>
         </section>
+        <div class="export" role="group" aria-label="Export report">
+          <button id="prompt-btn" class="small-btn" type="button">Copy fix prompt</button>
+          <button id="copy-btn" class="small-btn" type="button">Copy report</button>
+          <button id="pdf-btn" class="small-btn" type="button">Download PDF</button>
+          <button id="md-btn" class="small-btn" type="button">Download .md</button>
+          <button id="json-btn" class="small-btn" type="button">Download .json</button>
+        </div>
         <details id="snapshots" class="section">
           <summary>Snapshots <span id="snapshot-count" class="tally info"></span></summary>
           <ul id="snapshot-list"></ul>
@@ -75,13 +86,6 @@
         </div>
 
         <div id="sections"></div>
-
-        <div class="export" role="group" aria-label="Export report">
-          <button id="copy-btn" class="small-btn" type="button">Copy report</button>
-          <button id="prompt-btn" class="small-btn" type="button">Copy fix prompt</button>
-          <button id="md-btn" class="small-btn" type="button">Download .md</button>
-          <button id="json-btn" class="small-btn" type="button">Download .json</button>
-        </div>
       </div>
     </main>
     <script type="module" src="seo.js"></script>

@@ -77,25 +77,26 @@ openScreenshotBtn.addEventListener("click", () => goTo("screenshotMenu"));
 
 // Looked up in advance: sidePanel.open() must run directly in the click, before
 // anything is awaited, or Chrome no longer treats it as a user action.
-let activeTabId = null;
-chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-  activeTabId = tab?.id ?? null;
+let currentWindowId = null;
+let otherWindowIds = [];
+chrome.windows.getCurrent().then(async ({ id }) => {
+  currentWindowId = id;
+  const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
+  otherWindowIds = windows.map((w) => w.id).filter((other) => other !== id);
 });
 
+// Opens the panel for every tab, in every open window.
 async function openSidePanel(page) {
   clearError();
-  if (activeTabId === null) {
-    showError("No active tab found.");
+  if (currentWindowId === null) {
+    showError("No browser window found.");
     return;
   }
   try {
-    const configured = chrome.sidePanel.setOptions({
-      tabId: activeTabId,
-      path: `${page}?tabId=${activeTabId}`,
-      enabled: true,
-    });
-    const opened = chrome.sidePanel.open({ tabId: activeTabId });
-    await Promise.all([configured, opened]);
+    const configured = chrome.sidePanel.setOptions({ path: page, enabled: true });
+    const opened = chrome.sidePanel.open({ windowId: currentWindowId });
+    const others = otherWindowIds.map((windowId) => chrome.sidePanel.open({ windowId }));
+    await Promise.all([configured, opened, Promise.allSettled(others)]);
     window.close();
   } catch (err) {
     showError(err.message || "Could not open the side panel.");

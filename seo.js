@@ -1,17 +1,21 @@
-// Side panel for the On-Page SEO Checker. It belongs to one tab (?tabId=…).
+// Side panel for the On-Page SEO Checker. Follows the active tab.
 
 import { scanPage, goToItem } from "./headings-scan.js";
 import { collectSeo, collectSeoExtras, checkLinkBatch, measureBatch, fetchPageFacts, highlightLinks } from "./seo-scan.js";
 import { analyzeSeo, toMarkdown, toFixPrompt, SECTIONS, TITLE_MAX_PX } from "./seo-analyze.js";
+import { createPdf } from "./seo-pdf.js";
+import { followActiveTab, offerAccess, unreadableMessage } from "./panel-tab.js";
 
 const MAX_ITEMS = 200;
 const MAX_ROWS = 500;
 const MAX_SNAPSHOTS = 30;
+const MAX_SAVED_PAGES = 200;
 const BATCH_SIZE = 8;
 const ICONS = { fail: "✕", warn: "!", pass: "✓", info: "i" };
 const SPOKEN = { fail: "To fix", warn: "To improve", pass: "Passed", info: "Info" };
 
-const tabId = Number(new URLSearchParams(location.search).get("tabId"));
+let tabId = null; // the tab being shown
+const checkedTabs = new Map(); // tab id -> data, so going back to a tab is instant
 const $ = (id) => document.getElementById(id);
 
 let data = null; // { page, extras, headings, facts, linkResults }
@@ -24,10 +28,11 @@ const sortState = new Map(); // table key -> { column, down }
 let highlighting = false;
 let running = null; // { action, label } while links or sizes are checked
 
-async function runInPage(func, ...args) {
-  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+async function runInTab(id, func, ...args) {
+  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: id }, func, args });
   return result;
 }
+const runInPage = (func, ...args) => runInTab(tabId, func, ...args);
 
 // --- Saved per page: the keyword and the snapshots --------------------------
 
@@ -61,6 +66,16 @@ async function saveSnapshot() {
   snapshots.length = Math.min(snapshots.length, MAX_SNAPSHOTS);
   await save(url, { snapshots });
   if (report?.url === url) renderSnapshots(snapshots);
+  if (snapshots.length === 1) await forgetOldPages();
+}
+
+// Every visited page is checked while the panel is open, so keep only recent ones.
+async function forgetOldPages() {
+  const saved = Object.entries(await chrome.storage.local.get(null)).filter(([key]) => key.startsWith("seo:"));
+  if (saved.length <= MAX_SAVED_PAGES) return;
+  const lastChecked = ([, value]) => value.snapshots?.[0]?.date || 0;
+  saved.sort((a, b) => lastChecked(b) - lastChecked(a));
+  await chrome.storage.local.remove(saved.slice(MAX_SAVED_PAGES).map(([key]) => key));
 }
 
 function renderSnapshots(snapshots) {
@@ -83,49 +98,80 @@ function renderSnapshots(snapshots) {
 // --- Scanning ---------------------------------------------------------------
 
 async function scan() {
+  if (tabId === null) return;
   if (scanning) {
     scanAgain = true;
     return;
   }
   scanning = true;
   $("refresh-btn").disabled = true;
-  $("message").textContent = "Checking the page…";
-  try {
-    do {
-      scanAgain = false;
-      const { headings } = await runInPage(scanPage);
-      highlighting = false; // the page may be a new one, and the link numbers changed
-      await runInPage(highlightLinks, []);
-      const page = await runInPage(collectSeo);
-      if (!page) throw new Error("The page changed during the check.");
-      const canonical = page.canonicals.find((c) => !c.ignored)?.url || "";
-      const wanted = new Set([page.url, canonical].map((u) => u.split("#")[0]).filter((u) => /^https?:/.test(u) && sameOrigin(u, page.url)));
-      const [extras, facts] = await Promise.all([runInPage(collectSeoExtras), runInPage(fetchPageFacts, [...wanted])]);
-      if (!extras || !facts) throw new Error("The page changed during the check.");
-      const samePage = data?.page.url === page.url;
-      data = { page, headings, extras, facts, linkResults: {} };
-      if (!samePage) {
-        openState.clear();
-        $("keyword").value = (await loadSaved(page.url)).keyword || "";
-        $("try-title").value = page.titles[0] || "";
-        $("try-description").value = page.descriptions[0] || "";
-      }
-    } while (scanAgain);
-    $("message").textContent = "";
-    render();
-    await saveSnapshot();
-  } catch (err) {
-    data = null;
-    report = null;
-    $("report").hidden = true;
-    $("page-url").textContent = "";
-    $("message").textContent =
-      "This page can't be checked. If you moved to another site, click the extension icon and open the " +
-      "SEO Checker again. Chrome's own pages and the Web Store are always blocked.";
-  } finally {
-    scanning = false;
-    $("refresh-btn").disabled = false;
+  do {
+    scanAgain = false;
+    const id = tabId;
+    $("message").textContent = "Checking the page…";
+    try {
+      const result = await collect(id);
+      if (id !== tabId) continue;
+      checkedTabs.set(id, result);
+      await show(result);
+    } catch (err) {
+      const message = await unreadableMessage();
+      if (id !== tabId) continue;
+      hideReport();
+      $("message").textContent = message;
+    }
+  } while (scanAgain);
+  scanning = false;
+  $("refresh-btn").disabled = false;
+}
+
+async function collect(id) {
+  const { headings } = await runInTab(id, scanPage);
+  await runInTab(id, highlightLinks, []); // the link numbers are about to change
+  const page = await runInTab(id, collectSeo);
+  if (!page) throw new Error("The page changed during the check.");
+  const canonical = page.canonicals.find((c) => !c.ignored)?.url || "";
+  const wanted = new Set([page.url, canonical].map((u) => u.split("#")[0]).filter((u) => /^https?:/.test(u) && sameOrigin(u, page.url)));
+  const [extras, facts] = await Promise.all([runInTab(id, collectSeoExtras), runInTab(id, fetchPageFacts, [...wanted])]);
+  if (!extras || !facts) throw new Error("The page changed during the check.");
+  return { page, headings, extras, facts, linkResults: {} };
+}
+
+async function show(result) {
+  const { page } = result;
+  const samePage = data?.page.url === page.url;
+  const saved = await loadSaved(page.url);
+  if (checkedTabs.get(tabId) !== result) return; // the tab changed meanwhile
+  data = result;
+  highlighting = false;
+  if (!samePage) {
+    openState.clear();
+    $("keyword").value = saved.keyword || "";
+    $("try-title").value = page.titles[0] || "";
+    $("try-description").value = page.descriptions[0] || "";
   }
+  $("message").textContent = "";
+  render();
+  await saveSnapshot();
+}
+
+function hideReport() {
+  data = null;
+  report = null;
+  $("report").hidden = true;
+  $("page-url").textContent = "";
+}
+
+function switchTab(id) {
+  if (highlighting) runInPage(highlightLinks, []).catch(() => {});
+  highlighting = false;
+  clearTimeout(typing); // a keyword still being typed belongs to the old page
+  tabId = id;
+  hideReport();
+  $("message").textContent = "";
+  if (scanning) scanAgain = true; // drops the old tab's result, then checks this one
+  else if (checkedTabs.has(id)) show(checkedTabs.get(id));
+  else scan();
 }
 
 // --- Rendering (page text only ever goes in through textContent) ------------
@@ -521,9 +567,13 @@ const markdown = () => toMarkdown(report, $("keyword").value.trim(), new Date().
 
 function download(text, type, extension) {
   const name = new URL(report.url).hostname || "page";
+  saveFile(new Blob([text], { type }), `seo-report-${name}.${extension}`);
+}
+
+function saveFile(blob, filename) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([text], { type }));
-  link.download = `seo-report-${name}.${extension}`;
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
@@ -554,14 +604,29 @@ $("keyword").addEventListener("input", () => {
 
 $("copy-btn").addEventListener("click", () => copyText($("copy-btn"), markdown()));
 $("prompt-btn").addEventListener("click", () => copyText($("prompt-btn"), toFixPrompt(report, $("keyword").value.trim())));
+$("pdf-btn").addEventListener("click", async () => {
+  const button = $("pdf-btn");
+  button.disabled = true;
+  button.textContent = "Creating PDF…";
+  const name = `seo-report-${new URL(report.url).hostname || "page"}.pdf`;
+  try {
+    saveFile(await createPdf(report, $("keyword").value.trim(), new Date().toLocaleString()), name);
+    button.textContent = "Download PDF";
+  } catch (err) {
+    button.textContent = "PDF failed, try again";
+  }
+  button.disabled = false;
+});
 $("md-btn").addEventListener("click", () => download(markdown(), "text/markdown", "md"));
 $("json-btn").addEventListener("click", () =>
   download(JSON.stringify({ ...report, keyword: $("keyword").value.trim(), date: new Date().toISOString() }, null, 2), "application/json", "json")
 );
 
 chrome.tabs.onUpdated.addListener((id, change) => {
+  if (change.status) checkedTabs.delete(id);
   if (id === tabId && change.status === "complete") scan();
 });
+chrome.tabs.onRemoved.addListener((id) => checkedTabs.delete(id));
 
 // Single-page apps change address without loading a new page.
 setInterval(async () => {
@@ -570,4 +635,5 @@ setInterval(async () => {
   if (url && data && url.split("#")[0] !== data.page.url.split("#")[0]) scan();
 }, 2000);
 
-scan();
+offerAccess(scan);
+followActiveTab(switchTab);

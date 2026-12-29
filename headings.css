@@ -139,6 +139,23 @@ main {
   display: none;
 }
 
+#access {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid #3a3f73;
+  border-radius: 8px;
+  background: #20233a;
+  line-height: 1.45;
+}
+
+#access[hidden] {
+  display: none;
+}
+
+#access button {
+  margin-top: 8px;
+}
+
 #problems li {
   margin: 0 6px 8px;
   padding: 8px 10px;
