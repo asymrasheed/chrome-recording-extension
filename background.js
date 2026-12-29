@@ -8,12 +8,12 @@
 // captures from one has proven unreliable in testing — a real tab is the
 // original, most battle-tested consumer for this API.
 //
-// Screen/window recording (chrome.desktopCapture) was removed: it routes
-// through Windows' OS-level Desktop Duplication API, which is a known
-// trouble spot on hybrid-GPU (Optimus) laptops and was failing outside of
-// this extension too (plain getDisplayMedia() on regular web pages also
-// failed) — not something fixable from extension code. Tab capture stays
-// entirely inside Chrome's own renderer and never touches that API.
+// Whole-browser recording uses getDisplayMedia() limited to windows. Entire
+// screens are deliberately not offered: they were failing on hybrid-GPU
+// (Optimus) laptops at the OS level, inside and outside this extension.
+// getDisplayMedia() needs a click in the page that calls it, and the toolbar
+// popup closes as soon as the picker opens, so recorder.html is opened
+// visibly with a button, then minimizes itself once recording starts.
 
 import { saveRecording } from "./idb.js";
 
@@ -55,9 +55,11 @@ async function ensureRecorderTab() {
   }
 }
 
-async function closeRecorderTab() {
-  if (recorderWindowId != null) {
-    await chrome.windows.remove(recorderWindowId).catch(() => {});
+// Takes the window that reported in, since recorderWindowId is lost whenever
+// Chrome suspends this service worker mid-recording.
+async function closeRecorderTab(windowId = recorderWindowId) {
+  if (windowId != null) {
+    await chrome.windows.remove(windowId).catch(() => {});
   }
   recorderWindowId = null;
   recorderTabId = null;
@@ -140,25 +142,47 @@ async function startTabRecording(includeMic) {
   await setStatus({ recording: true, mode: "tab", startedAt: Date.now() });
 }
 
+async function openWindowRecorder(includeMic) {
+  const { recording } = await getStatus();
+  if (recording) throw new Error("A recording is already in progress.");
+
+  // Replace any setup window left open from an earlier attempt.
+  const baseUrl = chrome.runtime.getURL(RECORDER_URL) + "?mode=window";
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ["TAB"] });
+  await Promise.all(
+    contexts
+      .filter((c) => c.documentUrl?.startsWith(baseUrl))
+      .map((c) => chrome.windows.remove(c.windowId).catch(() => {}))
+  );
+
+  await chrome.windows.create({
+    url: `${baseUrl}&mic=${includeMic ? 1 : 0}`,
+    type: "popup",
+    focused: true,
+    width: 460,
+    height: 360,
+  });
+}
+
 async function stopRecording() {
   await chrome.runtime.sendMessage({ type: "stop-recording", target: "recorder" }).catch(() => {});
 }
 
-async function handleRecordingStopped(id) {
+async function handleRecordingStopped(id, windowId) {
   await setStatus({ recording: false, mode: null, startedAt: null });
-  await closeRecorderTab();
+  await closeRecorderTab(windowId);
   if (id) {
     chrome.tabs.create({ url: chrome.runtime.getURL(`preview.html?id=${id}`) });
   }
 }
 
-async function handleRecordingError(message) {
+async function handleRecordingError(message, windowId) {
   // The popup may not be open anymore by the time this fires, so the
   // broadcast below may have no listener. Persist the error too, so it's
   // shown the next time the popup opens instead of being lost silently.
   await chrome.storage.local.set({ lastError: message });
   await setStatus({ recording: false, mode: null, startedAt: null });
-  await closeRecorderTab();
+  await closeRecorderTab(windowId);
   chrome.runtime.sendMessage({ type: "recording-error", data: { message } }).catch(() => {});
 }
 
@@ -538,6 +562,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, error: err.message });
         }
         break;
+      case "start-window-recording":
+        try {
+          await openWindowRecorder(message.includeMic);
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({ ok: false, error: err.message });
+        }
+        break;
+      case "window-recording-started":
+        await setStatus({ recording: true, mode: "window", startedAt: Date.now() });
+        sendResponse({ ok: true });
+        break;
       case "stop-recording":
         await stopRecording();
         sendResponse({ ok: true });
@@ -578,10 +614,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         break;
       case "recording-stopped":
-        await handleRecordingStopped(message.data?.id);
+        await handleRecordingStopped(message.data?.id, sender.tab?.windowId);
         break;
       case "recording-error":
-        await handleRecordingError(message.data?.message || "Recording failed.");
+        await handleRecordingError(message.data?.message || "Recording failed.", sender.tab?.windowId);
         break;
       default:
         break;

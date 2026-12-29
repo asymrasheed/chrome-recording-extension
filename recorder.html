@@ -16,11 +16,44 @@
         font-size: 13px;
         text-align: center;
         padding: 24px;
+        box-sizing: border-box;
+      }
+      h1 {
+        margin: 0 0 12px;
+        font-size: 17px;
+        color: #f0f0f5;
+      }
+      button {
+        margin-top: 8px;
+        padding: 11px 20px;
+        border: none;
+        border-radius: 9px;
+        background: #5a67ff;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #setup-error {
+        color: #ff8080;
       }
     </style>
   </head>
   <body>
-    <p>
+    <div id="setup-view" hidden>
+      <h1>Record Whole Browser</h1>
+      <p>
+        Click below, then pick your Chrome window from the list.<br />
+        Turn on the audio option there if you want sound.
+      </p>
+      <button id="choose-window-btn" type="button">Choose Browser Window</button>
+      <p id="setup-error" role="alert"></p>
+    </div>
+    <p id="active-view">
       Recording in progress — you can ignore this window.<br />
       It closes automatically when you stop recording.
     </p>

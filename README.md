@@ -5,7 +5,8 @@ microphone audio) or captures a screenshot of it — either just the visible
 area or the full scrollable page — and opens the result in a new tab where
 you can review, trim/merge (video), and download it.
 
-Screen/window recording was intentionally removed — see [Notes](#notes).
+It can also record the whole browser window. Entire-screen recording was
+intentionally removed — see [Notes](#notes).
 
 ## Load it in Chrome
 
@@ -21,6 +22,10 @@ Screen/window recording was intentionally removed — see [Notes](#notes).
 - **Record This Tab** — captures the active tab's video + audio via
   `chrome.tabCapture`. Tab audio is routed back to your speakers while
   recording so the page doesn't go silent.
+- **Record Whole Browser** — records an entire browser window, including the
+  tab strip and address bar, and keeps going as you switch tabs. A small
+  window opens; click **Choose Browser Window** and pick your Chrome window.
+  Sound depends on the audio option in Chrome's picker (needs a recent Chrome).
 - **Include microphone audio** — mixes your mic into the recording using the
   Web Audio API.
 - Click **Stop Recording** (or use Chrome's native "Stop sharing" bar) to end
@@ -99,7 +104,10 @@ Screen/window recording was intentionally removed — see [Notes](#notes).
 
 - Chrome system pages (`chrome://…`) and the Chrome Web Store can't be
   captured — this is a Chrome platform restriction, not a bug.
-- **Screen/window recording was removed.** It used `chrome.desktopCapture`,
+- **Whole-browser recording uses window capture only** (`getDisplayMedia()`),
+  never the entire screen. It still depends on the OS, so it may fail on
+  machines with the capture problem described next; tab recording won't.
+- **Entire-screen recording was removed.** It used `chrome.desktopCapture`,
   which routes through Windows' OS-level Desktop Duplication API — a known
   trouble spot on hybrid-GPU (Optimus) laptops. In testing, screen capture
   failed identically across three different implementation strategies, and

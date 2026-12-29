@@ -12,9 +12,15 @@ let sourceStream = null;
 let micStream = null;
 let audioContext = null;
 
+// recorder.html?mode=window is the visible "record the whole browser" setup
+// page; without it, this is the minimized page used for tab recording.
+const params = new URLSearchParams(location.search);
+const isWindowMode = params.get("mode") === "window";
+
 chrome.runtime.onMessage.addListener((message) => {
   if (message.target !== "recorder") return;
   if (message.type === "start-recording") {
+    if (isWindowMode) return; // tab recordings belong to the other page
     startRecording(message.data).catch((err) => {
       cleanup();
       chrome.runtime.sendMessage({
@@ -56,6 +62,30 @@ async function startRecording({ streamId, includeMic }) {
   }
 
   sourceStream = new MediaStream([videoTrack, sourceAudioTrack].filter(Boolean));
+  await recordSource({ includeMic, mode: "tab" });
+}
+
+async function startWindowRecording() {
+  const { recording } = await chrome.runtime.sendMessage({ type: "get-status" });
+  if (recording) throw new Error("Another recording is already in progress. Stop it first.");
+
+  sourceStream = await navigator.mediaDevices.getDisplayMedia({
+    video: { displaySurface: "window", frameRate: { ideal: 30 } },
+    audio: true,
+    windowAudio: "system", // offer sound for windows (ignored by older Chrome)
+    monitorTypeSurfaces: "exclude",
+  });
+  await recordSource({ includeMic: params.get("mic") === "1", mode: "window" });
+  await chrome.runtime.sendMessage({ type: "window-recording-started" });
+
+  const win = await chrome.windows.getCurrent();
+  await chrome.windows.update(win.id, { state: "minimized" });
+}
+
+// Records sourceStream, plus the mic if requested.
+async function recordSource({ includeMic, mode }) {
+  const videoTrack = sourceStream.getVideoTracks()[0];
+  const sourceAudioTrack = sourceStream.getAudioTracks()[0] || null;
 
   if (includeMic) {
     try {
@@ -74,8 +104,9 @@ async function startRecording({ streamId, includeMic }) {
       const src = audioContext.createMediaStreamSource(new MediaStream([sourceAudioTrack]));
       src.connect(destination);
       // Route the captured tab audio back to speakers, otherwise the tab
-      // goes silent for the user while it's being captured.
-      src.connect(audioContext.destination);
+      // goes silent for the user while it's being captured. Window capture
+      // doesn't mute anything, so doing it there would cause an echo.
+      if (mode === "tab") src.connect(audioContext.destination);
     }
     if (micStream) {
       audioContext.createMediaStreamSource(micStream).connect(destination);
@@ -105,7 +136,7 @@ async function startRecording({ streamId, includeMic }) {
     recordedChunks = [];
     const id = crypto.randomUUID();
     try {
-      await saveRecording(id, blob, { hasAudio, mode: "tab" });
+      await saveRecording(id, blob, { hasAudio, mode });
       chrome.runtime.sendMessage({ type: "recording-stopped", data: { id } });
     } catch (err) {
       chrome.runtime.sendMessage({
@@ -142,4 +173,32 @@ function cleanup() {
   sourceStream = null;
   micStream = null;
   mediaRecorder = null;
+}
+
+if (isWindowMode) {
+  const setupView = document.getElementById("setup-view");
+  const activeView = document.getElementById("active-view");
+  const chooseBtn = document.getElementById("choose-window-btn");
+  const setupError = document.getElementById("setup-error");
+
+  document.title = "Record Whole Browser";
+  setupView.hidden = false;
+  activeView.hidden = true;
+
+  chooseBtn.addEventListener("click", async () => {
+    chooseBtn.disabled = true;
+    setupError.textContent = "";
+    try {
+      await startWindowRecording();
+      setupView.hidden = true;
+      activeView.hidden = false;
+    } catch (err) {
+      cleanup();
+      // Dismissing the picker isn't an error, but an OS-level block is.
+      const cancelled = err.name === "NotAllowedError" && !/system/i.test(err.message);
+      if (!cancelled) setupError.textContent = `${err.name}: ${err.message}`;
+    } finally {
+      chooseBtn.disabled = false;
+    }
+  });
 }

@@ -11,6 +11,7 @@ const backBtns = document.querySelectorAll("[data-back]");
 
 const micCheckbox = document.getElementById("mic-checkbox");
 const recordTabBtn = document.getElementById("record-tab-btn");
+const recordWindowBtn = document.getElementById("record-window-btn");
 const screenshotTabBtn = document.getElementById("screenshot-tab-btn");
 const screenshotAreaBtn = document.getElementById("screenshot-area-btn");
 const screenshotFullPageBtn = document.getElementById("screenshot-fullpage-btn");
@@ -37,6 +38,7 @@ function clearError() {
 
 function setActionButtonsDisabled(disabled) {
   recordTabBtn.disabled = disabled;
+  recordWindowBtn.disabled = disabled;
   screenshotTabBtn.disabled = disabled;
   screenshotAreaBtn.disabled = disabled;
   screenshotFullPageBtn.disabled = disabled;
@@ -76,7 +78,7 @@ function renderRecording(status) {
   isRecording = true;
   stopBtn.disabled = false;
   renderView();
-  modeLabel.textContent = "this tab";
+  modeLabel.textContent = status.mode === "window" ? "whole browser" : "this tab";
   footerHint.textContent = "Click Stop when you're done — the recording opens in a new tab.";
 
   if (tickInterval) clearInterval(tickInterval);
@@ -127,6 +129,17 @@ recordTabBtn.addEventListener("click", async () => {
     return;
   }
   refreshStatus();
+});
+
+recordWindowBtn.addEventListener("click", async () => {
+  clearError();
+  setActionButtonsDisabled(true);
+  const res = await chrome.runtime.sendMessage({
+    type: "start-window-recording",
+    includeMic: micCheckbox.checked,
+  });
+  setActionButtonsDisabled(false);
+  if (!res.ok) showError(res.error || "Could not start recording.");
 });
 
 screenshotTabBtn.addEventListener("click", async () => {
