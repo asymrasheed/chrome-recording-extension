@@ -83,11 +83,20 @@ Opens a side panel with a 0–100 score and a checklist for the current tab (see
   social tags, performance, security and analytics.
 - **JavaScript** — compares the original HTML with the finished page, and with
   what a signed-out visitor gets.
+- **Google's spam policies** — hidden text, keyword stuffing, and affiliate or
+  comment links without the right `rel`.
+- **Trust and page experience** — author, about/contact/privacy/terms links,
+  pop-ups that cover the page, ads on the first screen, and Google's own
+  questions about helpful content.
+- **Site setup** (on request) — whether missing pages answer 404, and whether
+  this page is in the sitemap with believable dates.
+- **Duplicates** — the same title or description on other pages of the site you
+  checked before.
 - **AI search** — whether Google's AI answers can use the page, and which AI
   crawlers robots.txt blocks.
 - Rules follow Google's documentation as of December 2026. Common conventions
-  Google doesn't back (text lengths, word counts, heading order) weigh little
-  or nothing and are labelled as such.
+  Google doesn't back (text lengths, word counts, heading order or number)
+  weigh little or nothing and are labelled as such.
 - **Previews** — Google and social previews, with a place to try other titles.
 - **Highlight links** — outlines internal, external and nofollow links.
 - **Tables** — every image, link and loaded file, sortable by column.
@@ -103,7 +112,7 @@ Opens a side panel with a 0–100 score and a checklist for the current tab (see
 - Click an image, link or heading in the list to find it on the page.
 - Copy the report, download it as PDF, Markdown or JSON, or copy a prompt that asks
   an AI assistant to fix the problems.
-- The keyword and snapshots are remembered per page in
+- The keyword, title, description and snapshots are remembered per page in
   `chrome.storage.local` (not in Incognito); **Clear all recordings & data**
   removes them.
 - Every check requests the page itself, its

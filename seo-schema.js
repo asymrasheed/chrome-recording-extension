@@ -45,6 +45,7 @@ const RETIRED = {
   FAQPage: "Google stopped showing FAQ results in May 2026",
   HowTo: "Google stopped showing how-to results in 2023",
   SpecialAnnouncement: "Google no longer shows these",
+  Occupation: "Google stopped showing salary estimates in 2025",
   ClaimReview: "being phased out of Google Search",
 };
 
@@ -129,6 +130,14 @@ export function checkRichResults(add, blocks) {
     });
   }
   if (recommended.length) add(S, "Recommended fields", "info", "Optional, but they can improve the result.", 0, { items: items(recommended), doc: `${DOCS}search-gallery` });
+  const isBusiness = (node) => typesOf(node).some((t) => t === "Organization" || t === "Corporation" || RULES[t] === BUSINESS);
+  const selfRated = main.map(follow).filter((node) => isBusiness(node) && (has(node, "aggregateRating") || has(node, "review")));
+  if (selfRated.length) {
+    add(S, "Reviews of your own business", "warn", "If these reviews are about the business that runs this site, Google won't show stars for them.", 1, {
+      items: items(selfRated.map((n) => `${typesOf(n).join(", ")}: ${n.name || "(no name)"}`)),
+      doc: `${DOCS}review-snippet`,
+    });
+  }
   const retired = [...new Set(everything.flatMap(typesOf))].filter((t) => Object.hasOwn(RETIRED, t));
   if (retired.length) {
     add(S, "Retired types", "info", "Harmless, but they no longer give a special Google result.", 0, { items: retired.map((t) => ({ text: `${t}: ${RETIRED[t]}` })) });

@@ -12,6 +12,7 @@
 
 import { analyzeHeadings } from "./headings-scan.js";
 import { checkRichResults } from "./seo-schema.js";
+import { checkTitleAndDescription, checkDuplicates, checkSpam, checkExperience, checkTrust, checkMedia, checkSite } from "./seo-policy.js";
 
 const GOOGLE = "https://developers.google.com/search/docs/";
 const DOCS = {
@@ -53,6 +54,8 @@ export const SECTIONS = [
   "JavaScript",
   "Headings",
   "Content",
+  "Trust and quality",
+  "Spam policies",
   "Readability",
   "Images",
   "Links",
@@ -60,6 +63,7 @@ export const SECTIONS = [
   "Social sharing",
   "AI search",
   "Performance",
+  "Page experience",
   "Security",
   "Analytics",
 ];
@@ -220,7 +224,7 @@ export function robotsHeaderDirectives(header) {
 
 // --- Audit ------------------------------------------------------------------
 
-export function analyzeSeo({ page, extras, headings, keyword = "", linkResults = {}, facts = {}, titleWidth = null }) {
+export function analyzeSeo({ page, extras, headings, keyword = "", linkResults = {}, facts = {}, titleWidth = null, site = null, duplicates = null, shareImage = null, detectedLang = "" }) {
   const checks = [];
   const add = (section, title, status, detail, weight = 0, more = {}) =>
     checks.push({ section, title, status, detail, weight, ...more });
@@ -232,18 +236,30 @@ export function analyzeSeo({ page, extras, headings, keyword = "", linkResults =
   const visibleHeadings = allHeadings.filter((h) => !h.hidden);
 
   const raw = facts[withoutHash(page.url)] || null;
-  checkBasics(add, page, title, description, titleWidth);
+  const splitWords = (text) => wordsOf(text, page.lang);
+  const h1 = visibleHeadings.find((h) => h.level === 1 && h.text)?.text || "";
+  checkBasics(add, page, title, description, titleWidth, detectedLang);
+  checkTitleAndDescription(add, { title, description, h1, wordsOf: splitWords, ogTitle: page.og["og:title"] });
+  checkDuplicates(add, duplicates);
   const indexable = checkIndexability(add, page, extras, facts);
+  checkSite(add, page, site, withoutHash(page.canonicals.find((c) => !c.ignored)?.url || ""));
   checkJavaScript(add, page, raw, visibleHeadings);
   checkHeadings(add, allHeadings, words.length);
   checkContent(add, page, words, title, visibleHeadings);
+  const schemas = page.jsonLd.filter((s) => !s.error).map((s) => s.data);
+  const nodes = (types) => types.flatMap((type) => schemas.flatMap((s) => nodesOfType(s, type)));
+  const [article] = nodes(["Article", "NewsArticle", "BlogPosting"]);
+  checkTrust(add, page, article || (page.og["og:type"] === "article" ? {} : null));
+  checkSpam(add, page, words);
   checkReadability(add, page);
   checkImages(add, page.images);
+  checkMedia(add, { ...page, hasVideoSchema: nodes(["VideoObject"]).length > 0 }, splitWords, shareImage);
   checkLinks(add, page, linkResults);
   checkSchema(add, page);
   checkSocial(add, page);
   checkAi(add, page, extras, indexable);
   checkPerformance(add, page, extras);
+  checkExperience(add, page);
   checkSecurity(add, page, extras);
   add(
     "Analytics",
@@ -270,7 +286,7 @@ export function analyzeSeo({ page, extras, headings, keyword = "", linkResults =
   };
 }
 
-function checkBasics(add, page, title, description, titleWidth) {
+function checkBasics(add, page, title, description, titleWidth, detectedLang) {
   const S = "Page basics";
 
   if (!title) add(S, "Title", "fail", "The page has no title. Add a unique, descriptive one.", 10, { doc: DOCS.title });
@@ -291,9 +307,9 @@ function checkBasics(add, page, title, description, titleWidth) {
     add(
       S,
       "Title length",
-      n < 30 || tooLong ? "warn" : "pass",
-      `${size}. ${n < 30 ? "Short: there's room to say more." : tooLong ? "The end may be cut off in results." : "Should fit in results."} Google sets no limit.`,
-      2,
+      tooLong ? "warn" : "pass",
+      `${size}. ${n < 20 ? "Short. Fine if it describes the page." : tooLong ? "The end may be cut off in results." : "Should fit in results."} Google sets no limit.`,
+      1,
       { doc: DOCS.title }
     );
     const year = /\b(20\d\d)\b/.exec(title);
@@ -309,8 +325,8 @@ function checkBasics(add, page, title, description, titleWidth) {
   } else {
     add(S, "Meta description", "pass", "Set.", 6, { items: [{ text: description }], doc: DOCS.snippet });
     const n = [...description].length;
-    const advice = n < 70 ? "Short: there's room to say more." : n > 160 ? "The end may be cut off in results." : "Should fit in results.";
-    add(S, "Description length", n < 70 || n > 160 ? "warn" : "pass", `${plural(n, "character")}. ${advice} Google sets no limit.`, 1, { doc: DOCS.snippet });
+    const advice = n < 70 ? "Short: there may be room to say more." : n > 160 ? "The end may be cut off in results." : "Should fit in results.";
+    add(S, "Description length", n > 160 ? "warn" : n < 70 ? "info" : "pass", `${plural(n, "character")}. ${advice} Google sets no limit.`, 1, { doc: DOCS.snippet });
   }
   if (page.descriptions.length > 1) {
     add(S, "Duplicate descriptions", "warn", `Found ${page.descriptions.length} meta descriptions. Keep one.`, 2);
@@ -322,12 +338,15 @@ function checkBasics(add, page, title, description, titleWidth) {
   const url = parseUrl(page.url);
   const path = url ? decode(url.pathname) : "";
   const urlProblems = [];
-  if (page.url.length > 115) urlProblems.push("it's long");
   if (path.includes("_")) urlProblems.push("it uses underscores instead of hyphens");
   if (/[A-Z]/.test(path)) urlProblems.push("it has capital letters");
   if (/\s/.test(path)) urlProblems.push("it contains spaces");
   if (url && [...url.searchParams].length > 3) urlProblems.push("it has many parameters");
-  add(S, "URL", urlProblems.length ? "warn" : "pass", urlProblems.length ? `Could be cleaner: ${urlProblems.join(", ")}.` : "Short and readable.", 1, {
+  if (/^#[!/]/.test(url?.hash || "")) {
+    add(S, "Address after #", "warn", "This view is identified only by the part after #, which Google ignores. Give each view its own address.", 3, { items: [{ text: page.url }], doc: DOCS.javascript });
+  }
+  if (page.redirects > 1) add(S, "Redirect chain", "warn", `This visit went through ${page.redirects} redirects before the page opened. Link straight to the final address.`, 1, { doc: DOCS.url });
+  add(S, "URL", urlProblems.length ? "warn" : "pass", urlProblems.length ? `Could be cleaner: ${urlProblems.join(", ")}.` : "Readable.", 1, {
     items: [{ text: page.url }],
     doc: DOCS.url,
   });
@@ -344,6 +363,10 @@ function checkBasics(add, page, title, description, titleWidth) {
     add(S, "Zooming", "warn", "The viewport setting stops people zooming in. This is an accessibility problem, not a Google rule.");
   }
   add(S, "Page language", page.lang ? "pass" : "warn", page.lang ? `Set to “${page.lang}”.` : "The <html> tag has no lang attribute. Screen readers need it; Google doesn't use it.", 0, { doc: DOCS.lang });
+  const base = (code) => (code || "").toLowerCase().split(/[-_]/)[0].replace(/^(iw)$/, "he");
+  if (detectedLang && page.lang && base(detectedLang) !== base(page.lang) && !(base(page.lang) === "nb" && base(detectedLang) === "no")) {
+    add(S, "Language of the text", "warn", `The page says “${page.lang}”, but the text looks like “${detectedLang}”. Google goes by the text itself, so make sure it's fully translated.`, 0, { doc: DOCS.hreflang });
+  }
   add(S, "Character encoding", /^utf-8$/i.test(page.charset) ? "pass" : "warn", `${page.charset}${/^utf-8$/i.test(page.charset) ? "" : ". UTF-8 is recommended"}.`, 1);
   add(
     S,
@@ -361,7 +384,6 @@ function checkBasics(add, page, title, description, titleWidth) {
   if (page.quirksMode) add(S, "Doctype", "warn", "Missing or outdated, so browsers use old layout rules. Start the page with <!doctype html>.");
   if (page.metaRefresh) add(S, "Meta refresh", "warn", `The page reloads or redirects itself (${page.metaRefresh}). Use a server redirect instead.`, 2);
   if (page.iframes) add(S, "Embedded frames", "info", `${plural(page.iframes, "iframe")}. Their content isn't included in this check.`);
-  add(S, "Author", "info", page.author || "Not set.");
   add(S, "Publisher", "info", page.publisher || "Not set.");
 }
 
@@ -416,6 +438,10 @@ function checkIndexability(add, page, extras, facts) {
   if (snippetsBlocked(page, extras)) {
     add(S, "Search snippets", "warn", "Turned off by nosnippet or max-snippet:0. Results show no text, and the page can't be quoted in Google's AI answers.", 3, { doc: DOCS.robotsMeta });
   }
+  if (page.noSnippet.length) {
+    const invalid = page.noSnippet.filter((tag) => !/^(span|div|section)$/.test(tag));
+    add(S, "Text kept out of snippets", invalid.length ? "warn" : "info", invalid.length ? `data-nosnippet only works on span, div and section, but it's used on ${[...new Set(invalid)].join(", ")}.` : `${plural(page.noSnippet.length, "part")} marked data-nosnippet. Google won't quote them in results or AI answers.`, 1, { doc: DOCS.robotsMeta });
+  }
   if (!metaDirectives.concat(headerDirectives).some((d) => /^max-image-preview\s*:\s*large$/.test(d))) {
     add(S, "Large image previews", "info", "max-image-preview:large isn't set. Google recommends it for appearing in Discover.", 0, { doc: DOCS.robotsMeta });
   }
@@ -445,6 +471,16 @@ function checkIndexability(add, page, extras, facts) {
       3,
       { doc: DOCS.robotsTxt, ...robotsLink }
     );
+    if (blocked && noindexIn.length) {
+      add(S, "noindex can't be seen", "warn", "robots.txt stops Google from opening this page, so it never sees the noindex and may still list the address. To keep the page out, allow crawling and keep noindex.", 0, { doc: DOCS.robotsMeta });
+    }
+    const needed = page.resourceList.filter((r) => /^(Scripts|Stylesheets|Images)$/.test(r.kind) && parseUrl(r.url)?.origin === url?.origin);
+    const closed = needed.filter((r) => {
+      const file = parseUrl(r.url);
+      const fileRule = robotsTxtRule(robots.text, file.pathname + file.search);
+      return fileRule && !fileRule.allow;
+    });
+    if (closed.length) add(S, "Files blocked by robots.txt", "warn", `Google can't load ${plural(closed.length, "file")} this page uses, so it may not see the page as visitors do.`, 3, { items: closed.map((r) => ({ text: r.url, url: r.url, note: r.kind })), doc: DOCS.javascript });
   }
 
   checkCanonical(add, page, extras, facts, indexable);
@@ -463,7 +499,11 @@ function checkIndexability(add, page, extras, facts) {
     add(S, "Sitemap", "info", "Not listed in robots.txt or found at /sitemap.xml. It may be somewhere else.", 0, { doc: DOCS.sitemap });
   }
 
-  if (page.hreflangs.length) checkHreflang(add, page, facts, target);
+  const header = extras.page?.headers.link || "";
+  const fromHeader = [...header.matchAll(/<([^>]+)>([^<]*)/g)]
+    .map(([, address, rest]) => ({ url: address, lang: /hreflang\s*=\s*"?([\w-]+)/i.exec(rest)?.[1], relative: !/^https?:/i.test(address) }))
+    .filter((h) => h.lang && /rel\s*=\s*"?alternate/i.test(header));
+  if (page.hreflangs.length || fromHeader.length) checkHreflang(add, { ...page, hreflangs: [...page.hreflangs, ...fromHeader] }, facts, target);
   return indexable;
 }
 
@@ -495,6 +535,10 @@ function checkCanonical(add, page, extras, facts, indexable) {
   if (withoutHash(target.href) === withoutHash(page.url)) {
     const relative = first && !/^https?:\/\//i.test(first.raw.trim());
     return finish(relative ? "warn" : "pass", relative ? "Points to this page, but as a relative address. Google recommends the full one." : "Points to this page.");
+  }
+
+  if (withoutHash(target.href).replace(/\/$/, "") === withoutHash(page.url).replace(/\/$/, "")) {
+    return finish("warn", "Differs from this page's address only by the slash at the end. Use one form everywhere, and redirect the other to it.");
   }
 
   // It points somewhere else: does that address work, as far as we can see?
@@ -536,14 +580,20 @@ function checkHreflang(add, page, facts, canonical) {
   const origin = parseUrl(page.url)?.origin;
   const problems = [];
   let unchecked = 0;
+  const languages = [...new Set(page.hreflangs.map((h) => h.lang.toLowerCase()))];
   const items = page.hreflangs.map((h) => {
     const notes = [hreflangProblem(h.lang), h.relative && "needs a full address"].filter(Boolean);
+    if (page.hreflangs.some((o) => o.lang.toLowerCase() === h.lang.toLowerCase() && o.url !== h.url)) notes.push("listed twice with different addresses");
     if (!own.includes(withoutHash(h.url)) && parseUrl(h.url)?.origin === origin) {
       const other = facts[withoutHash(h.url)];
       if (other === undefined) unchecked++;
       else if (!other) notes.push("couldn't be opened");
       else if (other.status >= 400) notes.push(`answers ${other.status}`);
       else if (!other.hreflangs.some((back) => own.includes(withoutHash(back.url)))) notes.push("doesn't link back");
+      else {
+        const absent = languages.filter((l) => !other.hreflangs.some((o) => o.lang.toLowerCase() === l));
+        if (absent.length) notes.push(`doesn't list ${absent.join(", ")}`);
+      }
     }
     if (notes.length) problems.push(h.lang);
     return { text: `${h.lang}: ${h.url}`, note: notes.join(", ") || undefined };
@@ -582,8 +632,10 @@ function checkJavaScript(add, page, raw, headings) {
     ["Description", raw.description, page.descriptions[0] || ""],
     ["Canonical", rawCanonical, rawCanonical ? rawCanonical : canonical],
     ["H1", raw.h1s.length ? "present" : "", h1 ? "present" : ""],
+    ["hreflang", raw.hreflangs.length ? "present" : "", page.hreflangs.length ? "present" : ""],
+    ["Structured data", raw.schemas ? "present" : "", page.jsonLd.length ? "present" : ""],
   ].filter(([, before, after]) => before !== after);
-  add(S, "Tags changed by JavaScript", changes.length ? "info" : "pass", changes.length ? `Different in the original HTML: ${changes.map(([name]) => name).join(", ")}. Google can run JavaScript, but some other crawlers don't.` : "Title, description, canonical and H1 are already in the original HTML.", 1, {
+  add(S, "Tags changed by JavaScript", changes.length ? "info" : "pass", changes.length ? `Different in the original HTML: ${changes.map(([name]) => name).join(", ")}. Google can run JavaScript, but some other crawlers don't.` : "Title, description, canonical, H1, hreflang and structured data don't depend on JavaScript.", 1, {
     items: changes.map(([name, before, after]) => ({ text: `${name}: ${before || "(none)"} → ${after || "(none)"}` })),
     doc: DOCS.javascript,
   });
@@ -628,12 +680,12 @@ function checkHeadings(add, allHeadings, wordCount) {
   add(
     S,
     "H1",
-    h1s.length ? "pass" : "fail",
+    h1s.length ? "pass" : "warn",
     h1s.length === 0 ? "Missing. Add a clear main heading that says what the page is about." : h1s.length === 1 ? "Exactly one." : `Found ${h1s.length}.`,
     6,
     { items: h1s.map((h) => toItem(h)), doc: DOCS.headings }
   );
-  if (h1s.length > 1) add(S, "Several H1s", "warn", "Usually fine for Google, but one stands out more clearly as the page's main title.", 1, { doc: DOCS.title });
+  if (h1s.length > 1) add(S, "Several H1s", "warn", "Usually fine for Google, but one stands out more clearly as the page's main title.", 0, { doc: DOCS.title });
   if (allHeadings.length === 0) return;
 
   const skipped = headings.filter((h) => h.problems.some((p) => p.startsWith("Skipped")));
@@ -644,7 +696,7 @@ function checkHeadings(add, allHeadings, wordCount) {
   if (empty.length) add(S, "Empty headings", "warn", `${plural(empty.length, "heading has", "headings have")} no text.`, 2, { items: empty.map((h) => toItem(h)) });
   if (wordCount >= 300) {
     const h2s = headings.filter((h) => h.level === 2).length;
-    add(S, "Subheadings", h2s ? "pass" : "warn", h2s ? `${plural(h2s, "H2")} dividing up the content.` : "A page this long is easier to follow with H2 subheadings.", 1);
+    add(S, "Subheadings", h2s ? "pass" : "warn", h2s ? `${plural(h2s, "H2")} dividing up the content.` : "A page this long is easier to follow with H2 subheadings. Google has no ideal number.", 0);
   }
   add(S, "Outline", "info", [1, 2, 3, 4, 5, 6].map((l) => `H${l}: ${headings.filter((h) => h.level === l).length}`).join(" · "), 0, {
     items: allHeadings.map((h) => toItem(h, h.hidden ? "hidden, not counted" : undefined)),
@@ -656,9 +708,9 @@ function checkContent(add, page, words, title, headings) {
   const n = words.length;
   add(
     S,
-    "Word count",
-    n < 50 ? "warn" : n < 300 ? "info" : "pass",
-    `${plural(n, "word")}. ${n < 50 ? "Very little text for search engines to work with." : n < 300 ? "Many SEO guides suggest 300 or more, but Google has no preferred length." : "Google has no preferred length, so focus on answering the reader."}`,
+    "Text on the page",
+    n < 50 ? "warn" : "pass",
+    `${plural(n, "word")}. ${n < 50 ? "Very little for search engines to work with. Text inside pictures doesn't count." : "Google has no minimum or ideal length, so focus on answering the reader."}`,
     3,
     { doc: DOCS.content }
   );
@@ -822,6 +874,8 @@ function checkLinks(add, page, results) {
       doc: DOCS.links,
     });
   }
+  const moved = internal.filter((l) => results[withoutHash(l.url)]?.redirect);
+  if (moved.length) add(S, "Internal links that redirect", "info", `${plural(moved.length, "link")}. Linking straight to the final address saves visitors and Google a step.`, 0, { items: moved.map((l) => ({ ...toItem(l), note: `goes to ${results[withoutHash(l.url)].redirect}` })), doc: DOCS.links });
   add(S, "Nofollow links", "info", `${plural(nofollow.length, "link")} marked nofollow, sponsored or ugc.`, 0, { items: nofollow.map(toItem) });
 
   if (web.length) {
@@ -834,7 +888,8 @@ function checkLinks(add, page, results) {
     });
   }
   const script = page.links.filter((l) => l.kind === "script");
-  if (script.length) add(S, "Links Google can't follow", "warn", `${plural(script.length, "link uses", "links use")} javascript: instead of an address.`, 2, { items: script.map(toItem), doc: DOCS.links });
+  const dead = [...script.map(toItem), ...page.fakeLinks.map((l) => ({ text: l.text || "(no text)", index: l.index, note: "no address" }))];
+  if (dead.length) add(S, "Links Google can't follow", "warn", `${plural(dead.length, "link works", "links work")} only with JavaScript. Use <a href="…"> with a real address.`, 2, { items: dead, doc: DOCS.links });
   const lost = page.links.filter((l) => l.missingTarget);
   if (lost.length) add(S, "Broken same-page links", "warn", `${plural(lost.length, "link jumps", "links jump")} to a part of the page that doesn't exist.`, 1, { items: lost.map(toItem) });
   const local = page.links.filter((l) => /^(file:|https?:\/\/(localhost|127\.|192\.168\.|10\.))/i.test(l.url) && l.kind === "external" || /^file:/i.test(l.url));
@@ -894,8 +949,21 @@ function checkSchema(add, page) {
       doc: DOCS.schema,
     });
   }
-  add(S, "Schema types", types.length ? "pass" : "warn", types.length ? types.join(", ") : "None found. It's optional, but can earn richer search results.", 2, { doc: DOCS.schema });
+  add(S, "Schema types", types.length ? "pass" : "info", types.length ? types.join(", ") : "None found. It's optional, but can earn richer search results.", 0, { doc: DOCS.schema });
   checkRichResults(add, valid.map((s) => s.data));
+  // Google: the markup must describe what visitors can see.
+  const seen = new Set(wordsOf(page.fullText, page.lang));
+  const unseen = ["Product", "Article", "NewsArticle", "BlogPosting", "Recipe", "Event", "JobPosting", "SoftwareApplication", "WebApplication"]
+    .flatMap((type) => valid.flatMap((s) => nodesOfType(s.data, type)).map((node) => ({ type, name: node.headline || node.name || node.title })))
+    .filter(({ name }) => typeof name === "string")
+    .filter(({ name }) => {
+      const parts = wordsOf(name, page.lang);
+      return parts.length > 0 && parts.filter((w) => seen.has(w)).length / parts.length < 0.5;
+    });
+  if (unseen.length) add(S, "Matches the visible page", "warn", "The markup names something that isn't in the page's text. Google asks for markup that describes what visitors can see.", 2, { items: unseen.map(({ type, name }) => ({ text: `${type}: ${name}` })), doc: `${GOOGLE}appearance/structured-data/sd-policies` });
+  if (parseUrl(page.url)?.pathname === "/" && !types.some((t) => t === "WebSite" || t === "Organization")) {
+    add(S, "Home page markup", "info", "WebSite and Organization markup on the home page tell Google your site's name and logo.", 0, { doc: `${GOOGLE}appearance/site-names` });
+  }
   if (types.length) {
     const address = encodeURIComponent(page.url);
     add(S, "Test with other tools", "info", "These open in a new tab and receive this page's address.", 0, {
@@ -919,13 +987,13 @@ function checkSocial(add, page) {
   const S = "Social sharing";
   const tags = (wanted) => page.socialTags.filter(([k]) => wanted(k)).map(([k, v]) => ({ text: `${k}: ${v}` }));
   const missing = ["og:title", "og:description", "og:image", "og:url"].filter((k) => !page.og[k]);
-  add(S, "Open Graph", missing.length === 0 ? "pass" : missing.length === 4 ? "fail" : "warn", missing.length ? `Missing: ${missing.join(", ")}. These control how shared links look.` : "All the main tags are set.", 3, {
+  add(S, "Open Graph", missing.length === 0 ? "pass" : missing.length === 4 ? "fail" : "warn", missing.length ? `Missing: ${missing.join(", ")}. These control how shared links look.` : "All the main tags are set.", 2, {
     items: tags((k) => !k.startsWith("twitter:")),
     doc: DOCS.openGraph,
   });
   const image = page.og["og:image"];
   if (image && !/^https?:\/\//i.test(image)) add(S, "Share image address", "warn", "og:image must be a full address starting with https://.", 1, { items: [{ text: image }] });
-  add(S, "X (Twitter) card", page.twitter["twitter:card"] ? "pass" : "warn", page.twitter["twitter:card"] ? `Type: ${page.twitter["twitter:card"]}.` : "twitter:card is missing, so X may show a plain link.", 1, {
+  add(S, "X (Twitter) card", page.twitter["twitter:card"] ? "pass" : "warn", page.twitter["twitter:card"] ? `Type: ${page.twitter["twitter:card"]}.` : "twitter:card is missing, so X may show a plain link. Not used by Google.", 0, {
     items: tags((k) => k.startsWith("twitter:")),
   });
 }
@@ -980,7 +1048,7 @@ function checkPerformance(add, page, extras) {
     add(S, "Server response", grade(ttfb, 800, 1800), `${ttfb} ms to first byte. Good is 800 ms or less.`);
     add(S, "Load time", "info", `Page ready in ${seconds(domReady)}${load > 0 ? `, fully loaded in ${seconds(load)}` : ", still loading"}.`);
   }
-  add(S, "Page complexity", page.domCount <= 1500 ? "pass" : page.domCount <= 3000 ? "warn" : "fail", `${page.domCount.toLocaleString("en")} elements. Under 1,500 is a common guide.`, 1);
+  add(S, "Page complexity", page.domCount <= 1500 ? "pass" : page.domCount <= 3000 ? "warn" : "fail", `${page.domCount.toLocaleString("en")} elements. Under 1,500 is a common guide, not a Google rule.`, 0);
 
   const blocking = page.blockingScripts;
   add(S, "Parser-blocking scripts", blocking.length ? "warn" : "pass", blocking.length ? `${plural(blocking.length, "script")} in the page head ${blocking.length === 1 ? "delays" : "delay"} loading. Add defer or async where possible.` : "None in the page head.", 2, {

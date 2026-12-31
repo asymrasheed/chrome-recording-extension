@@ -1,7 +1,7 @@
 // Side panel for the On-Page SEO Checker. Follows the active tab.
 
 import { scanPage, goToItem } from "./headings-scan.js";
-import { collectSeo, collectSeoExtras, checkLinkBatch, measureBatch, fetchPageFacts, highlightLinks } from "./seo-scan.js";
+import { collectSeo, collectSeoExtras, checkLinkBatch, measureBatch, fetchPageFacts, checkSiteSetup, highlightLinks } from "./seo-scan.js";
 import { analyzeSeo, toMarkdown, toFixPrompt, SECTIONS, TITLE_MAX_PX } from "./seo-analyze.js";
 import { createPdf } from "./seo-pdf.js";
 import { followActiveTab, offerAccess, unreadableMessage } from "./panel-tab.js";
@@ -65,9 +65,40 @@ async function saveSnapshot() {
     new Date(last.date).toDateString() === new Date().toDateString();
   if (!unchanged) snapshots.unshift({ date: Date.now(), score, fail: counts.fail, warn: counts.warn, problems });
   snapshots.length = Math.min(snapshots.length, MAX_SNAPSHOTS);
-  await save(url, { snapshots });
+  await save(url, { snapshots, title: report.title, description: report.description });
   if (report?.url === url) renderSnapshots(snapshots);
   if (snapshots.length === 1) await forgetOldPages();
+}
+
+// Other saved pages of this site with the same title or description. The same
+// page with other URL parameters doesn't count.
+async function findDuplicates(page) {
+  const [title, description] = [page.titles[0], page.descriptions[0]];
+  const pathOf = (url) => url.split(/[?#]/)[0].replace(/\/$/, "");
+  const others = Object.entries(await chrome.storage.local.get(null))
+    .filter(([key]) => key.startsWith("seo:"))
+    .map(([key, value]) => ({ ...value, url: key.slice(4) }))
+    .filter((p) => sameOrigin(p.url, page.url) && pathOf(p.url) !== pathOf(page.url));
+  const using = (field, text) => (text ? [...new Set(others.filter((p) => p[field] === text).map((p) => p.url))].slice(0, 20) : []);
+  return { titles: using("title", title), descriptions: using("description", description) };
+}
+
+// The panel shows this image anyway, so measuring it sends nothing extra.
+function measureShareImage(url) {
+  if (!/^https?:\/\//i.test(url || "")) return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth ? { width: img.naturalWidth, height: img.naturalHeight } : null);
+    img.onerror = () => resolve(null);
+    setTimeout(() => resolve(null), 5000);
+    img.src = url;
+  });
+}
+
+async function detectLanguage(text) {
+  if (text.length < 300 || !chrome.i18n?.detectLanguage) return "";
+  const { isReliable, languages } = await chrome.i18n.detectLanguage(text.slice(0, 5000));
+  return isReliable && languages[0]?.percentage >= 80 ? languages[0].language : "";
 }
 
 // Every visited page is checked while the panel is open, so keep only recent ones.
@@ -133,9 +164,15 @@ async function collect(id) {
   if (!page) throw new Error("The page changed during the check.");
   const canonical = page.canonicals.find((c) => !c.ignored)?.url || "";
   const wanted = new Set([page.url, canonical].map((u) => u.split("#")[0]).filter((u) => /^https?:/.test(u) && sameOrigin(u, page.url)));
-  const [extras, facts] = await Promise.all([runInTab(id, collectSeoExtras), runInTab(id, fetchPageFacts, [...wanted])]);
+  const [extras, facts, duplicates, shareImage, detectedLang] = await Promise.all([
+    runInTab(id, collectSeoExtras),
+    runInTab(id, fetchPageFacts, [...wanted]),
+    findDuplicates(page),
+    measureShareImage(page.og["og:image"]),
+    detectLanguage(page.text),
+  ]);
   if (!extras || !facts) throw new Error("The page changed during the check.");
-  return { page, headings, extras, facts, linkResults: {} };
+  return { page, headings, extras, facts, duplicates, shareImage, detectedLang, linkResults: {}, site: null };
 }
 
 async function show(result) {
@@ -321,6 +358,7 @@ const ACTIONS = {
   links: { label: "Check links", run: checkLinks },
   sizes: { label: "Measure sizes", run: measureSizes },
   languages: { label: "Check links back", run: checkLanguages },
+  site: { label: "Check now", run: checkSite },
 };
 
 function renderAction(action) {
@@ -450,7 +488,7 @@ async function runBatches(action, items, func, apply) {
   if (running || !data) return;
   const started = data;
   const progress = (done) => {
-    running = { action, label: `Checking ${done} of ${items.length}…` };
+    running = { action, label: items.length > 1 ? `Checking ${done} of ${items.length}…` : "Checking…" };
     document.querySelectorAll("[data-action]").forEach((b) => {
       b.disabled = true;
       if (b.dataset.action === action) b.textContent = running.label;
@@ -459,8 +497,9 @@ async function runBatches(action, items, func, apply) {
   try {
     for (let i = 0; i < items.length && data === started; i += BATCH_SIZE) {
       progress(i);
-      const results = await runInPage(func, items.slice(i, i + BATCH_SIZE));
-      if (data === started) apply(results || {});
+      const batch = items.slice(i, i + BATCH_SIZE);
+      const results = await runInPage(func, action === "site" ? batch[0] : batch);
+      if (data === started && results) apply(results);
     }
   } catch (err) {
     $("message").textContent = "The check stopped because the page can't be reached any more. Click Recheck.";
@@ -482,6 +521,15 @@ const onThisSite = (url) => sameOrigin(url, data.page.url);
 function checkLanguages() {
   const urls = data.page.hreflangs.map((h) => h.url.split("#")[0]).filter((u) => onThisSite(u) && !(u in data.facts));
   return runBatches("languages", [...new Set(urls)], fetchPageFacts, (results) => Object.assign(data.facts, results));
+}
+
+async function checkSite() {
+  const canonical = data.page.canonicals.find((c) => !c.ignored)?.url || "";
+  const slash = (url) => (url.endsWith("/") ? url.slice(0, -1) : `${url}/`);
+  const own = [data.page.url, canonical].filter(Boolean).map((u) => u.split("#")[0]);
+  const listed = [...(data.extras.robots?.text || "").matchAll(/^\s*sitemap\s*:\s*(\S+)/gim)].map((m) => m[1]);
+  const started = data;
+  await runBatches("site", [{ listed, wanted: [...new Set([...own, ...own.map(slash)])] }], checkSiteSetup, (result) => (started.site = result));
 }
 
 async function toggleHighlight() {

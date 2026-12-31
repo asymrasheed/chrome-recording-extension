@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "All-in-One Tools",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "minimum_chrome_version": "116",
   "description": "Record the current tab or the whole browser window, or capture a screenshot (visible area, a selection, or the full page), with optional microphone audio, and preview the result in a new tab. Also maps a page's headings and landmarks, checks its on-page SEO, shows the technologies it uses, and fills forms with test data.",
   "permissions": [

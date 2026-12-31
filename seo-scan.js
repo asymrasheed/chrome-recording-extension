@@ -139,8 +139,96 @@ export function collectSeo() {
           clean(a.title),
         nofollow: ["nofollow", "sponsored", "ugc"].filter((r) => a.relList.contains(r)),
         hidden: Boolean(a.closest('[aria-hidden="true"]')),
+        inComment: Boolean(a.closest('#comments, .comments, .comment, .comment-content, .comment-body, [itemtype$="/Comment"]')),
       };
     });
+
+  // Things that look like links but have no address Google could follow.
+  const fakeLinks = all
+    .filter((el) => {
+      if (el.localName === "a") return !el.hasAttribute("href") && (el.hasAttribute("onclick") || el.hasAttribute("routerlink") || getComputedStyle(el).cursor === "pointer");
+      if (el.closest("a[href]") || el.querySelector("a[href]")) return false;
+      return el.getAttribute("role") === "link" || /\blocation\b|window\.open/.test(el.getAttribute("onclick") || "");
+    })
+    .slice(0, 200)
+    .map((el) => ({ index: register(el), text: clean(el.innerText || el.getAttribute("aria-label")).slice(0, 100) }));
+
+  // --- Hidden text, background pictures, pop-ups and ads ---
+  const hiddenText = [];
+  const backgroundImages = [];
+  let popup = null;
+  const rgba = (color) => (/^rgba?\(/.test(color) ? color.match(/[\d.]+/g).map(Number) : null);
+  // The solid colour behind an element, or null when it can't be told.
+  const colorBehind = (el) => {
+    for (let at = el; at; at = at.parentElement) {
+      const s = getComputedStyle(at);
+      if (s.backgroundImage !== "none" || /^(fixed|absolute|sticky)$/.test(s.position)) return null;
+      const c = rgba(s.backgroundColor);
+      if (!c) return null;
+      if ((c[3] ?? 1) === 1) return c;
+      if (c[3] > 0) return null;
+    }
+    return [255, 255, 255];
+  };
+  const siteText = (document.body?.innerText || "").length;
+  for (const el of all.slice(0, 8000)) {
+    if (!document.body?.contains(el) || /^(script|style|noscript|template|option|svg|path)$/.test(el.localName)) continue;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility !== "visible") continue;
+
+    const own = clean([...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(" "));
+    if (own.length >= 20 && hiddenText.length < 50) {
+      const box = el.getBoundingClientRect();
+      const color = rgba(style.webkitTextFillColor || style.color);
+      const behind = color && (color[3] ?? 1) === 1 ? colorBehind(el) : null;
+      // Tiny clipped boxes are the usual way to write for screen readers.
+      const clipped = (style.clip !== "auto" && style.clip !== "") || style.clipPath !== "none";
+      const forReaders = clipped || box.width <= 2 || box.height <= 2;
+      let why = "";
+      let sure = false;
+      if (parseFloat(style.fontSize) < 1 && !clipped) [why, sure] = ["font size 0", true];
+      else if (!forReaders && behind && [0, 1, 2].every((i) => Math.abs(behind[i] - color[i]) <= 3)) [why, sure] = ["same colour as the background", true];
+      else if (!forReaders && !el.checkVisibility({ opacityProperty: true })) why = "transparent";
+      else if (own.length >= 100 && (box.right + scrollX < 0 || box.bottom + scrollY < 0)) why = "off-screen";
+      if (why) hiddenText.push({ index: register(el), text: own.slice(0, 120), why, sure });
+    }
+
+    const image = /url\("?([^")]+)/.exec(style.backgroundImage)?.[1];
+    if (image && !image.startsWith("data:") && backgroundImages.length < 30 && el.offsetWidth >= 300 && el.offsetHeight >= 200) backgroundImages.push({ index: register(el), src: image });
+
+    if (style.position === "fixed" && style.pointerEvents !== "none" && Number(style.opacity) > 0) {
+      const box = el.getBoundingClientRect();
+      const width = Math.min(box.right, innerWidth) - Math.max(box.left, 0);
+      const height = Math.min(box.bottom, innerHeight) - Math.max(box.top, 0);
+      const share = width > 0 && height > 0 ? Math.round((width * height * 100) / (innerWidth * innerHeight)) : 0;
+      // An app that keeps its whole page in a fixed box isn't a pop-up.
+      const isPage = el.querySelector("main, h1") || (el.innerText || "").length > siteText / 2;
+      const top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+      if (share >= 50 && share > (popup?.share || 0) && !isPage && top && el.contains(top)) {
+        popup = { index: register(el), share, text: clean(el.innerText).slice(0, 200) };
+      }
+    }
+  }
+  const openDialog = document.querySelector("dialog:modal");
+  if (!popup && openDialog) {
+    const box = openDialog.getBoundingClientRect();
+    popup = { index: register(openDialog), share: Math.min(100, Math.round((box.width * box.height * 100) / (innerWidth * innerHeight))), text: clean(openDialog.innerText).slice(0, 200) };
+    if (popup.share < 50) popup = null;
+  }
+  const AD = 'ins.adsbygoogle, [id^="div-gpt-ad"], [id^="google_ads_iframe"], iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"]';
+  const adArea = [...document.querySelectorAll(AD)]
+    .filter((el) => !el.parentElement?.closest(AD))
+    .reduce((sum, el) => {
+      const box = el.getBoundingClientRect();
+      const top = box.top + scrollY;
+      return sum + Math.max(0, Math.min(top + box.height, innerHeight) - Math.max(top, 0)) * Math.min(box.width, innerWidth);
+    }, 0);
+
+  const videos = all
+    .filter((el) => (el.localName === "video" && el.offsetWidth >= 200) || (el.localName === "iframe" && /youtube(-nocookie)?\.com\/embed|player\.vimeo\.com|wistia|dailymotion\.com\/embed/.test(el.src)))
+    .filter((el) => !(el.localName === "video" && el.muted && el.loop)) // decoration
+    .map((el) => ({ index: register(el), src: el.currentSrc || el.src || "" }));
+  const byline = document.querySelector('[rel~="author"], [itemprop="author"], .byline, .author-name, .post-author, .entry-author, .author');
 
   // --- Structured data ---
   const jsonLd = [...document.querySelectorAll("script[type]")]
@@ -190,6 +278,16 @@ export function collectSeo() {
     url: location.href,
     lang: clean(document.documentElement.lang),
     charset: document.characterSet,
+    fakeLinks,
+    hiddenText,
+    backgroundImages,
+    popup,
+    adShare: Math.min(100, Math.round((adArea * 100) / (innerWidth * innerHeight))),
+    videos,
+    byline: clean(byline?.innerText).slice(0, 100),
+    redirects: nav?.redirectCount || 0,
+    noSnippet: [...document.querySelectorAll("[data-nosnippet]")].map((el) => el.localName),
+    fullText: bodyText.slice(0, 500000),
     titles: [...(document.head?.querySelectorAll("title") || [])].map((t) => clean(t.textContent)),
     descriptions: metaValues("description"),
     keywords: metaValues("keywords"),
@@ -423,6 +521,7 @@ export async function fetchPageFacts(urls) {
           canonical: resolve(doc.querySelector('link[rel~="canonical" i][href]')?.getAttribute("href") ?? "#none"),
           hasCanonical: Boolean(doc.querySelector('link[rel~="canonical" i][href]')),
           h1s: [...doc.querySelectorAll("h1")].map((h) => clean(h.textContent)),
+          schemas: doc.querySelectorAll('script[type^="application/ld+json" i]').length,
           hreflangs: [...doc.querySelectorAll('link[rel~="alternate" i][hreflang]')].map((l) => ({
             lang: l.getAttribute("hreflang"),
             url: resolve(l.getAttribute("href")),
@@ -437,6 +536,87 @@ export async function fetchPageFacts(urls) {
     })
   );
   return Object.fromEntries(results);
+}
+
+// Tests how the site answers for a page that doesn't exist, and looks for this
+// page in the site's sitemaps. wanted: the addresses this page may be listed
+// under. listed: sitemaps named in robots.txt. Only this site is contacted.
+export async function checkSiteSetup({ listed, wanted }) {
+  const MAX_FILES = 12;
+  const MAX_BYTES = 20 * 1024 * 1024;
+  const get = (url) => fetch(url, { credentials: "omit", signal: AbortSignal.timeout(12000) }).catch(() => null);
+
+  const madeUp = new URL(`/this-page-does-not-exist-${Math.random().toString(36).slice(2, 10)}`, location.origin).href;
+  const testMissing = get(madeUp).then((res) => res && { url: madeUp, status: res.status, redirected: res.redirected });
+
+  const read = async (url) => {
+    const res = await get(url);
+    if (!res?.ok || Number(res.headers.get("content-length")) > MAX_BYTES) return "";
+    try {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
+      return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    } catch (err) {
+      return "";
+    }
+  };
+  const plain = (text) => text.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&amp;/g, "&").trim();
+
+  const names = listed.length ? listed : [new URL("/sitemap.xml", location.origin).href];
+  const queue = names.map((url) => ({ url: new URL(url, location.origin).href, nested: false }));
+  const files = [];
+  const found = new Set();
+  const days = new Map();
+  const wantedSet = new Set(wanted);
+  let complete = true;
+  let ignoredFields = false;
+  let dated = 0;
+  let future = 0;
+  while (queue.length) {
+    const batch = queue.splice(0, 4);
+    await Promise.all(
+      batch.map(async ({ url, nested }) => {
+        if (files.length >= MAX_FILES || new URL(url).origin !== location.origin) {
+          complete = false;
+          return;
+        }
+        const file = { url, ok: false, count: 0 };
+        files.push(file);
+        const xml = await read(url);
+        file.ok = /<(\w+:)?(urlset|sitemapindex)\b/.test(xml);
+        if (!file.ok) {
+          complete = false;
+          return;
+        }
+        const addresses = [...xml.matchAll(/<(?:\w+:)?loc>([^<]*(?:<!\[CDATA\[[^\]]*\]\]>)?[^<]*)<\//g)].map((m) => plain(m[1]));
+        if (/<(\w+:)?sitemapindex\b/.test(xml)) {
+          file.count = addresses.length;
+          if (nested) return; // Google doesn't follow an index inside an index
+          for (const address of addresses) {
+            try {
+              queue.push({ url: new URL(address, url).href, nested: true });
+            } catch (err) {
+              // not an address
+            }
+          }
+          return;
+        }
+        file.count = (xml.match(/<(?:\w+:)?url>/g) || []).length;
+        for (const address of addresses) if (wantedSet.has(address)) found.add(address);
+        ignoredFields ||= /<(priority|changefreq)>/.test(xml);
+        for (const [, date] of xml.matchAll(/<lastmod>\s*([^<]+?)\s*<\/lastmod>/g)) {
+          dated++;
+          const day = date.slice(0, 10);
+          days.set(day, (days.get(day) || 0) + 1);
+          if (Date.parse(date) > Date.now() + 864e5) future++;
+        }
+      })
+    );
+  }
+  return {
+    missing: await testMissing,
+    sitemap: { files, found: [...found], complete, ignoredFields, dated, future, sameDay: days.size === 1 ? [...days.keys()][0] : "" },
+  };
 }
 
 // Outlines links on the page, or clears the outlines when groups is empty.
