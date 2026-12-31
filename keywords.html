@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Keyword Extractor</title>
+    <link rel="stylesheet" href="headings.css" />
+    <link rel="stylesheet" href="keywords.css" />
+  </head>
+  <body>
+    <header>
+      <div class="title-row">
+        <h1>Keyword Extractor</h1>
+        <button id="refresh-btn" class="small-btn" type="button">Recheck</button>
+      </div>
+      <p id="page-title"></p>
+    </header>
+
+    <main>
+      <div id="access" hidden>
+        <p>To check every tab automatically, allow access to all websites. Chrome will ask you to confirm.</p>
+        <button class="small-btn" type="button">Allow on all websites</button>
+      </div>
+      <p id="message" role="status"></p>
+
+      <div id="report" hidden>
+        <dl id="totals"></dl>
+
+        <div class="buttons" role="group" aria-label="Export">
+          <button id="prompt-btn" class="small-btn" type="button">Copy AI prompt</button>
+          <button id="copy-btn" class="small-btn" type="button">Copy keywords</button>
+          <button id="pdf-btn" class="small-btn" type="button">Download PDF</button>
+          <button id="csv-btn" class="small-btn" type="button">Download CSV</button>
+          <button id="json-btn" class="small-btn" type="button">Download .json</button>
+        </div>
+
+        <details>
+          <summary>What to read</summary>
+          <label class="row">Text from
+            <select id="scope">
+              <option value="main">Main content</option>
+              <option value="page">Whole page, with menus</option>
+              <option value="selection">Text I selected on the page</option>
+            </select>
+          </label>
+          <label class="check"><input id="keep-common" type="checkbox" /> Include common words such as “the” and “with”</label>
+          <label class="check"><input id="merge-forms" type="checkbox" /> Count singular and plural together (English)</label>
+          <label class="check"><input id="include-hidden" type="checkbox" /> Include hidden text, such as closed tabs</label>
+          <label class="field">Words to leave out, separated by commas <input id="ignore" type="text" /></label>
+        </details>
+
+        <details open>
+          <summary>Main topics</summary>
+          <p class="hint">Ranked by how often, how early and where each phrase appears. Click one to see it on the page.</p>
+          <ol id="topics"></ol>
+        </details>
+
+        <details open>
+          <summary>My keywords</summary>
+          <label class="field">One per line. Remembered for this website.
+            <textarea id="targets" rows="3" placeholder="blue widgets&#10;buy widgets online"></textarea>
+          </label>
+          <ul id="target-list"></ul>
+        </details>
+
+        <details open>
+          <summary>All keywords and density</summary>
+          <div class="tabs" id="lengths" role="group" aria-label="Phrase length"></div>
+          <input id="search" type="search" placeholder="Search…" aria-label="Search keywords" />
+          <div id="keywords"></div>
+          <p class="hint">
+            Density is the number of times divided by all words. Google has no ideal density, so use it to spot words you repeat
+            too much, not as a goal. Early is 100 when a keyword sits at the top of the text and 0 at the end.
+          </p>
+          <p id="places-key" class="hint"></p>
+        </details>
+
+        <details>
+          <summary>Compare with another page</summary>
+          <p class="hint">Open the other page, such as a competitor's, in a tab and choose it here.</p>
+          <label class="row">Page <select id="other"></select></label>
+          <div class="tabs" id="groups" role="group" aria-label="Show" hidden></div>
+          <div id="comparison"></div>
+        </details>
+
+        <details><summary>Questions <span id="question-count" class="count"></span></summary><div id="questions"></div></details>
+        <details><summary>Names and brands <span id="name-count" class="count"></span></summary><div id="names"></div></details>
+        <details><summary>Keywords the site lists itself <span id="declared-count" class="count"></span></summary><div id="declared"></div></details>
+        <details><summary>Link text <span id="link-count" class="count"></span></summary><div id="link-texts"></div></details>
+        <p class="hint">Everything is worked out on this computer. It can't show search volume or rankings, which need a paid data service.</p>
+      </div>
+    </main>
+
+    <div id="marker" hidden>
+      <p><strong id="marker-text"></strong> <span id="marker-count" role="status"></span></p>
+      <div class="buttons">
+        <button id="previous-btn" class="small-btn" type="button">Previous</button>
+        <button id="next-btn" class="small-btn" type="button">Next</button>
+        <button id="clear-btn" class="small-btn" type="button">Clear</button>
+        <a id="google-link" target="_blank" rel="noopener noreferrer">Google</a>
+        <a id="trends-link" target="_blank" rel="noopener noreferrer">Trends</a>
+      </div>
+    </div>
+    <script type="module" src="keywords.js"></script>
+  </body>
+</html>

@@ -11,6 +11,7 @@ const openHeadingsBtn = document.getElementById("open-headings-btn");
 const openSeoBtn = document.getElementById("open-seo-btn");
 const openTechBtn = document.getElementById("open-tech-btn");
 const openFakeBtn = document.getElementById("open-fake-btn");
+const openKeywordsBtn = document.getElementById("open-keywords-btn");
 const backBtns = document.querySelectorAll("[data-back]");
 
 const micCheckbox = document.getElementById("mic-checkbox");
@@ -109,6 +110,7 @@ openHeadingsBtn.addEventListener("click", () => openSidePanel("headings.html"));
 openSeoBtn.addEventListener("click", () => openSidePanel("seo.html"));
 openTechBtn.addEventListener("click", () => openSidePanel("tech.html"));
 openFakeBtn.addEventListener("click", () => openSidePanel("fake.html"));
+openKeywordsBtn.addEventListener("click", () => openSidePanel("keywords.html"));
 
 backBtns.forEach((btn) => btn.addEventListener("click", () => goTo("menu")));
 

@@ -10,6 +10,7 @@ intentionally removed — see [Notes](#notes).
 
 A **Heading Map** side panel shows the page's heading structure and landmarks.
 An **On-Page SEO Checker** side panel scores the page and lists what to fix.
+A **Keyword Extractor** side panel lists a page's keywords and their density.
 A **Technology Checker** side panel shows what a website is built with.
 A **Fake Data** side panel fills forms with made-up test data.
 
@@ -121,6 +122,27 @@ Opens a side panel with a 0–100 score and a checklist for the current tab (see
   the page's own share image for the preview.
 - The score is a guide based on common practice, not a Google metric.
   Iframes aren't included.
+
+### Keyword Extractor
+
+Opens a side panel with the words and phrases (1 to 4 words) of the current tab.
+
+- **Main topics** — ranked with YAKE, a published method that needs only the
+  page itself, plus where each phrase appears.
+- **All keywords** — times, density, how early, and where: title, description,
+  headings, address, first 100 words, alt text, link text, bold.
+- **My keywords** — checks your own list, remembered per website.
+- **Compare** — with a page open in another tab: what only it covers, what only
+  yours covers, and what both do.
+- **Also** — questions, names and brands, keywords the site lists itself, and
+  link text.
+- Reads the main content, the whole page or the selected text. Common words are
+  filtered in 16 languages; Chinese and Japanese are split into words.
+- Click a keyword to mark it on the page. The page itself isn't changed.
+- Copy the list or an AI prompt, or download PDF, CSV or JSON.
+- Google has no ideal keyword density, so the tool doesn't grade it. Search
+  volume isn't shown, as it needs a paid data service.
+- Everything is worked out on this computer. Frames aren't included.
 
 ### Technology Checker
 
